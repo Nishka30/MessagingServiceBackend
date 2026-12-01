@@ -21,6 +21,17 @@ const enqueue = (m = inbound()) =>
   });
 
 describe('process_inbound_whatsapp', () => {
+  it('measures the 24h window from message.timestamp, falling back to now when invalid', async () => {
+    const handler = s.registry.get('process_inbound_whatsapp')!;
+    const iso = '2024-01-02T03:04:05.000Z';
+    await handler({ payload: { inboundEventId: 'e1', message: inbound({ timestamp: iso }) } } as never);
+    const r1 = await s.q('select last_inbound_at from conversations');
+    expect(new Date(r1[0]!.last_inbound_at as string).toISOString()).toBe(iso);
+    await handler({ payload: { inboundEventId: 'e2', message: inbound({ providerMessageId: 'wamid.2', timestamp: 'garbage' }) } } as never);
+    const r2 = await s.q('select last_inbound_at from conversations');
+    expect(Date.now() - new Date(r2[0]!.last_inbound_at as string).getTime()).toBeLessThan(60_000);
+  });
+
   it('upserts one conversation, one message, enqueues relay + identify', async () => {
     await enqueue();
     await s.worker.runOnce(new Date(Date.now() + 3_600_000));

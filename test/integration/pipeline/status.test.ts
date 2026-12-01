@@ -76,5 +76,18 @@ describe('whatsapp status propagation', () => {
     expect(await s.q("select * from outbox where type = 'gb_update_status'")).toHaveLength(0);
     expect(s.gb.statusUpdates).toHaveLength(0);
   });
-});
 
+  it('does not downgrade: delivered after read is ignored; failed is never overwritten', async () => {
+    await seedOutbound('wamid.C');
+    await status('wamid.C', 'read');
+    await s.drain(3);
+    await status('wamid.C', 'delivered');
+    await s.drain(3);
+    const q = async () => (await s.q("select status from messages where provider_message_id = 'wamid.C'"))[0]!.status;
+    expect(await q()).toBe('read');
+    await s.h.db.execute(sql`update messages set status = 'failed' where provider_message_id = 'wamid.C'`);
+    await status('wamid.C', 'read');
+    await s.drain(3);
+    expect(await q()).toBe('failed');
+  });
+});

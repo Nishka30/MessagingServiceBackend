@@ -35,3 +35,20 @@ describe('editMessage', () => {
     await expect(p.editMessage(1, 2, 'x')).rejects.toThrow(/nope/);
   });
 });
+
+describe('timeout', () => {
+  it('passes an abort signal to fetch', async () => {
+    const orig = globalThis.fetch;
+    let sig: unknown;
+    globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
+      sig = init?.signal;
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      await p.send(1, 'x');
+    } finally {
+      globalThis.fetch = orig;
+    }
+    expect(sig).toBeInstanceOf(AbortSignal);
+  });
+});

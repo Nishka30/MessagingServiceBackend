@@ -17,7 +17,7 @@ export function parseWhatsAppWebhook(body: unknown, defaultBrand: string): Inbou
       const value = change?.value;
       for (const m of value?.messages ?? []) {
         try {
-          if (typeof m?.id !== 'string' || !m.id) continue;
+          if (typeof m?.id !== 'string' || !m.id || typeof m.from !== 'string' || !m.from) continue;
           const isText = m.type === 'text';
           const mediaObj = isText ? undefined : (m[m.type] as WaMedia | undefined);
           events.push({

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { inRequestContext } from '../../logging/request-context.js';
 import type { Db } from '../../db/client.js';
@@ -40,12 +41,34 @@ export function whatsappWebhookRoutes(deps: WhatsAppWebhookDeps) {
       }
       const body = req.body;
       let events: ReturnType<WhatsAppCloudProvider['parseInbound']> = [];
+      let parseError: string | null = null;
       try {
         events = deps.provider.parseInbound(body);
       } catch (err) {
         req.log.error({ err }, 'whatsapp parse failed');
+        parseError = err instanceof Error ? err.message : String(err);
       }
       let failed = false;
+      if (events.length === 0) {
+        // Signature-verified but nothing parseable: keep the raw POST as an audit/durability record
+        // (never silently lost). Not enqueued: there is nothing to process.
+        req.log.warn({ parseError }, 'whatsapp webhook yielded no events; persisting raw post');
+        try {
+          await deps.inboundEventsRepo.insertIfNew({
+            eventKey: `rawpost:${createHash('sha256').update(rawBody).digest('hex')}`,
+            provider: 'whatsapp',
+            providerMessageId: null,
+            kind: 'unparsed',
+            payload: {},
+            rawPost: body,
+            state: 'failed',
+            lastError: parseError ?? 'no events parsed',
+          });
+        } catch (err) {
+          failed = true;
+          req.log.error({ err }, 'whatsapp raw post persistence failed');
+        }
+      }
       for (const ev of events) {
         try {
           const isMsg = ev.kind === 'message';

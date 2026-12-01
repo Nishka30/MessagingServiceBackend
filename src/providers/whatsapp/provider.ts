@@ -63,7 +63,7 @@ export class WhatsAppCloudProvider implements MessagingProvider {
     });
     const text = await res.text();
     if (!res.ok) {
-      throw new Error(`WhatsApp send failed: ${res.status} ${text}`);
+      throw Object.assign(new Error(`WhatsApp send failed: ${res.status} ${text}`), { status: res.status });
     }
     const id = (JSON.parse(text) as { messages?: { id?: string }[] }).messages?.[0]?.id;
     if (!id) throw new Error(`WhatsApp send: no message id in response: ${text}`);

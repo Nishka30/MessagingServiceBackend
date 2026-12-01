@@ -26,6 +26,7 @@ export class TelegramProvider {
   private async call(method: string, payload: Record<string, unknown>): Promise<{ result?: { message_id?: number } }> {
     const res = await fetch(`${this.base}/bot${this.cfg.botToken}/${method}`, {
       method: 'POST',
+      signal: AbortSignal.timeout(10_000), // a hung Telegram call must not block the worker; throw -> outbox retries
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     });

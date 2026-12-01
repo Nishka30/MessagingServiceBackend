@@ -13,7 +13,10 @@ export interface ProcessInboundDeps {
 export function makeProcessInboundWhatsapp(deps: ProcessInboundDeps): OutboxHandler {
   return async (job) => {
     const { message } = job.payload as { inboundEventId: string; message: InboundMessage };
-    const convo = await deps.conversations.upsertByPerson(message.brand, message.from, new Date());
+    // 24h window runs from the guest's actual message time, not when the worker processed it.
+    const sentAt = new Date(message.timestamp);
+    const lastInboundAt = Number.isNaN(sentAt.getTime()) ? new Date() : sentAt;
+    const convo = await deps.conversations.upsertByPerson(message.brand, message.from, lastInboundAt);
     const msg = await deps.messages.insertInboundIfNew(convo.id, {
       providerMessageId: message.providerMessageId,
       text: message.text,

@@ -6,7 +6,9 @@ export interface NewInboundEvent {
   eventKey: string;
   provider: string;
   providerMessageId: string | null;
-  kind: 'message' | 'status';
+  kind: 'message' | 'status' | 'unparsed';
+  state?: string;
+  lastError?: string | null;
   payload: unknown;
   rawPost: unknown;
 }
@@ -24,6 +26,8 @@ export class InboundEventsRepo {
         kind: event.kind,
         payload: event.payload ?? {},
         rawPost: event.rawPost ?? null,
+        ...(event.state ? { state: event.state } : {}),
+        ...(event.lastError ? { lastError: event.lastError } : {}),
       })
       .onConflictDoNothing({ target: inboundEvents.eventKey })
       .returning({ id: inboundEvents.id });

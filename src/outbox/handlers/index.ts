@@ -50,6 +50,7 @@ export function registerOutboundPipeline(
   registry.register(
     'wa_send_outbound',
     makeWaSendOutbound({
+      db: d.db,
       conversations,
       messages,
       outbox: d.outbox,

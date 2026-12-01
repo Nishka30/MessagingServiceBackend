@@ -55,3 +55,16 @@ describe('parseWhatsAppWebhook', () => {
     expect(parseWhatsAppWebhook(wrap({ messages: [], statuses: [] }), 'acme')).toEqual([]);
   });
 });
+
+describe('missing from', () => {
+  it('skips a message without a string from, keeps siblings', () => {
+    const body = {
+      entry: [{ changes: [{ value: { messages: [
+        { id: 'wamid.nofrom', timestamp: '1700000000', type: 'text', text: { body: 'x' } },
+        { id: 'wamid.ok', from: '15551234567', timestamp: '1700000000', type: 'text', text: { body: 'y' } },
+      ] } }] }],
+    };
+    const ev = parseWhatsAppWebhook(body, 'b');
+    expect(ev.map((e) => (e.kind === 'message' ? e.message.providerMessageId : ''))).toEqual(['wamid.ok']);
+  });
+});

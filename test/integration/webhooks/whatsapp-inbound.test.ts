@@ -178,4 +178,18 @@ describe('POST /webhooks/whatsapp', () => {
     expect(r.statusCode).toBe(200);
     expect(await rows('inbound_events')).toHaveLength(1);
   });
+
+  it('signed payload that parses to zero events: persists a rawpost row, 200, no job; dedups on redelivery', async () => {
+    const body = payload({ messages: [{ type: 'text', text: { body: 'no id' } }] });
+    expect((await post(body)).statusCode).toBe(200);
+    expect((await post(body)).statusCode).toBe(200);
+    const ev = await rows('inbound_events');
+    expect(ev).toHaveLength(1);
+    expect(String(ev[0]!.event_key)).toMatch(/^rawpost:[0-9a-f]{64}$/);
+    expect(ev[0]!.kind).toBe('unparsed');
+    expect(ev[0]!.state).toBe('failed');
+    expect(ev[0]!.last_error).toBe('no events parsed');
+    expect(ev[0]!.raw_post).toEqual(body);
+    expect(await rows('outbox')).toHaveLength(0);
+  });
 });

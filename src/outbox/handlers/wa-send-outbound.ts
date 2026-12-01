@@ -1,3 +1,4 @@
+import type { Db } from '../../db/client.js';
 import type { ConversationsRepo } from '../../db/conversations.repo.js';
 import type { MessagesRepo } from '../../db/messages.repo.js';
 import { isWindowValid } from '../../domain/window.js';
@@ -11,6 +12,7 @@ export interface WaSender {
 }
 
 export interface WaSendOutboundDeps {
+  db: Db;
   conversations: ConversationsRepo;
   messages: MessagesRepo;
   outbox: OutboxRepo;
@@ -53,14 +55,35 @@ export function makeWaSendOutbound(deps: WaSendOutboundDeps): OutboxHandler {
 
     // Window is evaluated at execution time, not enqueue time.
     if (isWindowValid(convo.lastInboundAt, now())) {
-      const { providerMessageId } = await deps.whatsapp.send({ to: convo.waPhone, text: p.text });
-      // Enqueue before the terminal update so a crash in between cannot lose the GB record.
-      await deps.outbox.enqueue({
-        type: 'gb_record_outbound',
-        payload: { ...gbBase, providerMessageId, status: 'sent' },
-        idempotencyKey: gbKey,
+      let providerMessageId: string;
+      try {
+        ({ providerMessageId } = await deps.whatsapp.send({ to: convo.waPhone, text: p.text }));
+      } catch (err) {
+        const status = (err as { status?: unknown } | null)?.status;
+        if (typeof status !== 'number' || status < 400 || status > 499) throw err; // transient: outbox retries
+        // Non-retryable client error: record the failed attempt (row + GB record atomically) and stop retrying.
+        const failureReason = `send_failed_${status}`;
+        await deps.db.transaction(async (tx) => {
+          const exec = tx as unknown as Db;
+          await deps.messages.updateOutbound(row.id, { status: 'failed', failureReason }, exec);
+          await deps.outbox.enqueue(
+            { type: 'gb_record_outbound', payload: { ...gbBase, status: 'failed', failureReason }, idempotencyKey: gbKey },
+            exec,
+          );
+        });
+        return;
+      }
+      // Row -> 'sent' (terminal) and the GB record commit atomically, so a retry never re-sends to the guest
+      // and the GB record is never lost. Residual: a crash after Meta accepted but before this commit can still
+      // re-send (accepted at-least-once external-send limitation).
+      await deps.db.transaction(async (tx) => {
+        const exec = tx as unknown as Db;
+        await deps.messages.updateOutbound(row.id, { status: 'sent', providerMessageId }, exec);
+        await deps.outbox.enqueue(
+          { type: 'gb_record_outbound', payload: { ...gbBase, providerMessageId, status: 'sent' }, idempotencyKey: gbKey },
+          exec,
+        );
       });
-      await deps.messages.updateOutbound(row.id, { status: 'sent', providerMessageId });
       return;
     }
 

@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { messages } from './schema.js';
 import type { MediaRef } from '../providers/provider.types.js';
@@ -11,6 +11,9 @@ export interface NewInbound {
   media?: MediaRef | null;
   status: string;
 }
+
+const rankOf = (expr: SQL) =>
+  sql`(case ${expr} when 'sent' then 1 when 'delivered' then 2 when 'read' then 3 when 'failed' then 4 else 0 end)`;
 
 export class MessagesRepo {
   constructor(private readonly db: Db) {}
@@ -70,8 +73,9 @@ export class MessagesRepo {
   async updateOutbound(
     id: string,
     patch: { status: string; providerMessageId?: string; failureReason?: string },
+    exec: Db = this.db,
   ): Promise<void> {
-    await this.db
+    await exec
       .update(messages)
       .set({
         status: patch.status,
@@ -91,7 +95,8 @@ export class MessagesRepo {
     await this.db.update(messages).set({ gbMessageId }).where(eq(messages.id, id));
   }
 
-  /** Updates the outbound message carrying this provider id. Returns the row, or undefined when none matched. */
+  /** Updates the outbound message carrying this provider id. Returns the row, or undefined when none matched
+   *  or the update would regress the status (late delivered after read) / overwrite failed. */
   async updateStatusByProviderId(
     providerMessageId: string,
     status: string,
@@ -102,6 +107,9 @@ export class MessagesRepo {
       .set({ status, statusUpdatedAt: now })
       .where(
         and(
+          // Out-of-order guard: only move forward (sent < delivered < read); 'failed' is terminal.
+          sql`${messages.status} <> 'failed'`,
+          sql`${rankOf(sql`${status}::text`)} > ${rankOf(sql`${messages.status}`)}`,
           eq(messages.provider, 'whatsapp'),
           eq(messages.direction, 'outbound'),
           eq(messages.providerMessageId, providerMessageId),

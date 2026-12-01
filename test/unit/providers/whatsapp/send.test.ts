@@ -22,3 +22,10 @@ describe('send', () => {
     await expect(p.send({ to: '1', text: 'x' })).rejects.toThrow(/400.*bad/s);
   });
 });
+
+describe('send error status', () => {
+  it('attaches the HTTP status to the thrown error', async () => {
+    nock('https://graph.facebook.com').post('/v21.0/123/messages').reply(503, 'down');
+    await expect(p.send({ to: '1', text: 'x' })).rejects.toMatchObject({ status: 503 });
+  });
+});
