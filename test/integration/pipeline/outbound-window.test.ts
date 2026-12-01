@@ -166,6 +166,26 @@ describe('wa_send_outbound failure handling', () => {
     expect(waSends).toHaveLength(1);
     expect((await s.q("select status from messages where outbound_key = 'k-5xx'"))[0]!.status).toBe('sent');
   });
+
+  it('429 / 408 are retryable: not marked failed, retried with backoff, then delivered on recovery', async () => {
+    const id = await convo(1 * H);
+    await send(id, 'k-429');
+    waFail = () => Object.assign(new Error('rate limited'), { status: 429 });
+    await s.drain(1);
+    let job = (await s.q("select state, attempts from outbox where type = 'wa_send_outbound'"))[0]!;
+    expect(job.state).toBe('pending'); // retried, NOT dead/failed
+    expect(Number(job.attempts)).toBe(1);
+    // the message row stays pending (no failed terminal state) and no failed GB record was written
+    expect((await s.q("select status from messages where outbound_key = 'k-429'"))[0]!.status).toBe('pending');
+    expect(await s.q("select 1 from outbox where type = 'gb_record_outbound'")).toHaveLength(0);
+    waFail = () => Object.assign(new Error('request timeout'), { status: 408 }); // 408 also retryable
+    await s.drain(1);
+    expect(Number((await s.q("select attempts from outbox where type = 'wa_send_outbound'"))[0]!.attempts)).toBe(2);
+    waFail = null;
+    await s.drain(4);
+    expect(waSends).toHaveLength(1);
+    expect((await s.q("select status from messages where outbound_key = 'k-429'"))[0]!.status).toBe('sent');
+  });
 });
 
 describe('gb_record_outbound', () => {

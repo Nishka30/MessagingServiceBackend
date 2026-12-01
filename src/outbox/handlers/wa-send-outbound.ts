@@ -60,7 +60,12 @@ export function makeWaSendOutbound(deps: WaSendOutboundDeps): OutboxHandler {
         ({ providerMessageId } = await deps.whatsapp.send({ to: convo.waPhone, text: p.text }));
       } catch (err) {
         const status = (err as { status?: unknown } | null)?.status;
-        if (typeof status !== 'number' || status < 400 || status > 499) throw err; // transient: outbox retries
+        // Retryable (rethrow → outbox backoff): transport/non-HTTP errors, 5xx, and the transient
+        // 4xx codes 408 (Request Timeout) and 429 (Too Many Requests / rate limit). The existing
+        // idempotency protection (outbound_key) makes a retried send safe.
+        const isNonRetryableClientError =
+          typeof status === 'number' && status >= 400 && status <= 499 && status !== 408 && status !== 429;
+        if (!isNonRetryableClientError) throw err;
         // Non-retryable client error: record the failed attempt (row + GB record atomically) and stop retrying.
         const failureReason = `send_failed_${status}`;
         await deps.db.transaction(async (tx) => {
