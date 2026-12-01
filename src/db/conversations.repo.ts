@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { desc, eq, isNotNull } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { conversations } from './schema.js';
 import { normalizePhone, personKey } from '../domain/person.js';
@@ -24,6 +24,16 @@ export class ConversationsRepo {
   async getById(id: string): Promise<Conversation | undefined> {
     const [row] = await this.db.select().from(conversations).where(eq(conversations.id, id));
     return row;
+  }
+
+  async mostRecentByLastInbound(): Promise<Conversation | null> {
+    const [row] = await this.db
+      .select()
+      .from(conversations)
+      .where(isNotNull(conversations.lastInboundAt))
+      .orderBy(desc(conversations.lastInboundAt))
+      .limit(1);
+    return row ?? null;
   }
 
   async setGbRefs(

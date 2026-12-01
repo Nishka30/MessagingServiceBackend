@@ -1,6 +1,10 @@
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { healthRoutes } from './health.js';
 import { whatsappWebhookRoutes } from './webhooks/whatsapp.js';
+import { telegramWebhookRoutes } from './webhooks/telegram.js';
+import type { ConversationsRepo } from '../db/conversations.repo.js';
+import type { TelegramRelaysRepo } from '../db/telegram-relays.repo.js';
+import type { TelegramProvider } from '../providers/telegram/provider.js';
 import type { Db } from '../db/client.js';
 import type { InboundEventsRepo } from '../db/inbound-events.repo.js';
 import type { OutboxRepo } from '../outbox/repo.js';
@@ -13,6 +17,9 @@ export interface AppDeps {
   db?: Db;
   inboundEventsRepo?: InboundEventsRepo;
   outboxRepo?: OutboxRepo;
+  telegramProvider?: TelegramProvider;
+  conversationsRepo?: ConversationsRepo;
+  telegramRelaysRepo?: TelegramRelaysRepo;
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
@@ -24,6 +31,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         db: deps.db,
         provider: deps.whatsappProvider,
         inboundEventsRepo: deps.inboundEventsRepo,
+        outboxRepo: deps.outboxRepo,
+      }),
+    );
+  }
+  if (deps.telegramProvider && deps.conversationsRepo && deps.telegramRelaysRepo && deps.outboxRepo) {
+    app.register(
+      telegramWebhookRoutes({
+        provider: deps.telegramProvider,
+        conversationsRepo: deps.conversationsRepo,
+        relaysRepo: deps.telegramRelaysRepo,
         outboxRepo: deps.outboxRepo,
       }),
     );

@@ -4,6 +4,8 @@ import { createLogger } from './logging/logger.js';
 import { buildApp } from './http/app.js';
 import { getDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
+import { ConversationsRepo } from './db/conversations.repo.js';
+import { TelegramRelaysRepo } from './db/telegram-relays.repo.js';
 import { InboundEventsRepo } from './db/inbound-events.repo.js';
 import { OutboxRepo } from './outbox/repo.js';
 import { HandlerRegistry } from './outbox/registry.js';
@@ -25,6 +27,12 @@ async function main(): Promise<void> {
   }
   const handle = await getDb(config);
   await runMigrations(handle);
+  const telegram = config.TELEGRAM_BOT_TOKEN
+    ? new TelegramProvider({
+        botToken: config.TELEGRAM_BOT_TOKEN,
+        webhookSecret: config.TELEGRAM_WEBHOOK_SECRET ?? '',
+      })
+    : undefined;
   const app = buildApp({
     logger: createLogger(config.LOG_LEVEL),
     // Only expose the webhook when an app secret is configured (never verify against an empty secret).
@@ -40,6 +48,10 @@ async function main(): Promise<void> {
     db: handle.db,
     inboundEventsRepo: new InboundEventsRepo(handle.db),
     outboxRepo: new OutboxRepo(handle.db),
+    // Only expose the webhook when the secret is configured (verifySecret rejects an empty one anyway).
+    telegramProvider: config.TELEGRAM_WEBHOOK_SECRET ? telegram : undefined,
+    conversationsRepo: new ConversationsRepo(handle.db),
+    telegramRelaysRepo: new TelegramRelaysRepo(handle.db),
     checkReady: async () => {
       await handle.db.execute(sql`select 1`);
       return true;
@@ -52,12 +64,6 @@ async function main(): Promise<void> {
     await handle.close();
   });
   const logger = createLogger(config.LOG_LEVEL);
-  const telegram = config.TELEGRAM_BOT_TOKEN
-    ? new TelegramProvider({
-        botToken: config.TELEGRAM_BOT_TOKEN,
-        webhookSecret: config.TELEGRAM_WEBHOOK_SECRET ?? '',
-      })
-    : undefined;
   // Unknown types dead-letter, so every live job type needs a handler registered here.
   const registry = new HandlerRegistry();
   const notConfigured = async (): Promise<never> => {
