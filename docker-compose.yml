@@ -1,0 +1,15 @@
+# Production/CI path: real Postgres. Local tests use in-process PGlite (DATABASE_URL=memory://).
+# DATABASE_URL=postgres://messaging:messaging@localhost:5432/messaging
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: messaging
+      POSTGRES_PASSWORD: messaging
+      POSTGRES_DB: messaging
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:
