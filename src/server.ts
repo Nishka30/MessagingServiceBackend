@@ -14,7 +14,7 @@ import { TelegramAlerter } from './alerting/telegram-alerter.js';
 import { TelegramProvider } from './providers/telegram/provider.js';
 import { WhatsAppCloudProvider } from './providers/whatsapp/provider.js';
 import { createGuidedBoostClient } from './guidedboost/index.js';
-import { registerInboundPipeline } from './outbox/handlers/index.js';
+import { registerInboundPipeline, registerOutboundPipeline } from './outbox/handlers/index.js';
 
 async function main(): Promise<void> {
   let config: AppConfig;
@@ -70,12 +70,23 @@ async function main(): Promise<void> {
   const notConfigured = async (): Promise<never> => {
     throw new Error('telegram not configured (TELEGRAM_BOT_TOKEN)');
   };
-  registerInboundPipeline(registry, {
+  const pipelineDeps = {
     db: handle.db,
     outbox: new OutboxRepo(handle.db),
     gb: createGuidedBoostClient(config),
     telegram: telegram ?? { send: notConfigured, editMessage: notConfigured },
     agentChatId: config.TELEGRAM_AGENT_CHAT_ID ?? '',
+  };
+  registerInboundPipeline(registry, pipelineDeps);
+  registerOutboundPipeline(registry, {
+    ...pipelineDeps,
+    whatsapp: new WhatsAppCloudProvider({
+      phoneNumberId: config.META_WHATSAPP_PHONE_NUMBER_ID ?? '',
+      accessToken: config.META_WHATSAPP_ACCESS_TOKEN ?? '',
+      appSecret: config.META_APP_SECRET ?? '',
+      verifyToken: config.META_WEBHOOK_VERIFY_TOKEN ?? '',
+      defaultBrand: config.DEFAULT_BRAND,
+    }),
   });
   const worker = new OutboxWorker({
     repo: new OutboxRepo(handle.db),

@@ -8,6 +8,13 @@
       "when": 1796121626500,
       "tag": "0000_absurd_serpent_society",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796148089001,
+      "tag": "0001_simple_orphan",
+      "breakpoints": true
     }
   ]
 }

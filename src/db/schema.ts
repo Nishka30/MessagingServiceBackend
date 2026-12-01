@@ -71,6 +71,7 @@ export const messages = pgTable(
     media: jsonb('media'),
     status: text('status').notNull(), // received|sent|delivered|read|failed
     failureReason: text('failure_reason'),
+    outboundKey: text('outbound_key').unique(),
     gbMessageId: text('gb_message_id'),
     createdAt: ts('created_at').notNull().defaultNow(),
     statusUpdatedAt: ts('status_updated_at'),

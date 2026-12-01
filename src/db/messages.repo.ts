@@ -43,6 +43,45 @@ export class MessagesRepo {
     return row!;
   }
 
+  /** Idempotent on outbound_key: returns the existing row when this outbound was already created. */
+  async insertOutboundIfNew(m: {
+    conversationId: string;
+    outboundKey: string;
+    text: string;
+    status: string;
+  }): Promise<MessageRow> {
+    const [row] = await this.db
+      .insert(messages)
+      .values({
+        conversationId: m.conversationId,
+        direction: 'outbound',
+        provider: 'whatsapp',
+        text: m.text,
+        status: m.status,
+        outboundKey: m.outboundKey,
+      })
+      .onConflictDoNothing({ target: messages.outboundKey })
+      .returning();
+    if (row) return row;
+    const [existing] = await this.db.select().from(messages).where(eq(messages.outboundKey, m.outboundKey));
+    return existing!;
+  }
+
+  async updateOutbound(
+    id: string,
+    patch: { status: string; providerMessageId?: string; failureReason?: string },
+  ): Promise<void> {
+    await this.db
+      .update(messages)
+      .set({
+        status: patch.status,
+        ...(patch.providerMessageId ? { providerMessageId: patch.providerMessageId } : {}),
+        ...(patch.failureReason ? { failureReason: patch.failureReason } : {}),
+        statusUpdatedAt: new Date(),
+      })
+      .where(eq(messages.id, id));
+  }
+
   async getById(id: string): Promise<MessageRow | undefined> {
     const [row] = await this.db.select().from(messages).where(eq(messages.id, id));
     return row;

@@ -7,6 +7,8 @@ import { makeProcessInboundWhatsapp } from '../../usecases/process-inbound-whats
 import type { HandlerRegistry } from '../registry.js';
 import type { OutboxRepo } from '../repo.js';
 import { makeGbIdentify } from './gb-identify.js';
+import { makeGbRecordOutbound } from './gb-record-outbound.js';
+import { makeWaSendOutbound, type WaSender } from './wa-send-outbound.js';
 import { makeGbRecordInbound } from './gb-record-inbound.js';
 import { makeRelayToTelegram, type TelegramSender } from './relay-to-telegram.js';
 import { makeTelegramEnrich } from './telegram-enrich.js';
@@ -26,4 +28,31 @@ export function registerInboundPipeline(
   registry.register('gb_identify', makeGbIdentify({ conversations, gb: d.gb, outbox: d.outbox }));
   registry.register('gb_record_inbound', makeGbRecordInbound({ conversations, messages, gb: d.gb }));
   registry.register('telegram_enrich', makeTelegramEnrich({ conversations, messages, relays, telegram: d.telegram }));
+}
+
+export function registerOutboundPipeline(
+  registry: HandlerRegistry,
+  d: {
+    db: Db;
+    outbox: OutboxRepo;
+    gb: GuidedBoostClient;
+    telegram: TelegramSender;
+    agentChatId: string;
+    whatsapp: WaSender;
+  },
+): void {
+  const conversations = new ConversationsRepo(d.db);
+  const messages = new MessagesRepo(d.db);
+  registry.register(
+    'wa_send_outbound',
+    makeWaSendOutbound({
+      conversations,
+      messages,
+      outbox: d.outbox,
+      whatsapp: d.whatsapp,
+      telegram: d.telegram,
+      agentChatId: d.agentChatId,
+    }),
+  );
+  registry.register('gb_record_outbound', makeGbRecordOutbound({ messages, gb: d.gb }));
 }

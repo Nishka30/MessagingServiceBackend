@@ -49,6 +49,7 @@ export class WhatsAppCloudProvider implements MessagingProvider {
     const url = `https://graph.facebook.com/${this.graphApiVersion}/${this.opts.phoneNumberId}/messages`;
     const res = await fetch(url, {
       method: 'POST',
+      signal: AbortSignal.timeout(10_000), // a hung Graph call must not block the worker; throw -> outbox retries
       headers: {
         Authorization: `Bearer ${this.opts.accessToken}`,
         'Content-Type': 'application/json',
