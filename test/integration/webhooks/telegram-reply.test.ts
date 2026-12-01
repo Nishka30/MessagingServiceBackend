@@ -84,7 +84,7 @@ describe('POST /webhooks/telegram', () => {
     expect(r.statusCode).toBe(200);
     const j = await jobs();
     expect(j).toHaveLength(1);
-    expect(j[0].payload).toEqual({ conversationId: c, text: 'hello guest' });
+    expect(j[0].payload).toMatchObject({ conversationId: c, text: 'hello guest', correlationId: expect.any(String) });
     expect(j[0].idempotency_key).toBe(`wasend:tg:${CHAT}:2`);
     expect(sent).toHaveLength(0);
   });
@@ -112,7 +112,7 @@ describe('POST /webhooks/telegram', () => {
     expect(r.statusCode).toBe(200);
     const j = await jobs();
     expect(j).toHaveLength(1);
-    expect(j[0].payload).toEqual({ conversationId: c, text: 'original draft' });
+    expect(j[0].payload).toMatchObject({ conversationId: c, text: 'original draft', correlationId: expect.any(String) });
   });
 
   it('update from a non-agent chat is ignored entirely', async () => {

@@ -1,4 +1,5 @@
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
+import { newCorrelationId } from '../logging/request-context.js';
 import { healthRoutes } from './health.js';
 import { whatsappWebhookRoutes } from './webhooks/whatsapp.js';
 import { telegramWebhookRoutes } from './webhooks/telegram.js';
@@ -13,6 +14,7 @@ import type { WhatsAppCloudProvider } from '../providers/whatsapp/provider.js';
 export interface AppDeps {
   logger: FastifyBaseLogger;
   checkReady?: () => Promise<boolean>;
+  readyTimeoutMs?: number;
   whatsappProvider?: WhatsAppCloudProvider;
   db?: Db;
   inboundEventsRepo?: InboundEventsRepo;
@@ -24,8 +26,14 @@ export interface AppDeps {
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
-  const app = Fastify({ loggerInstance: deps.logger });
-  app.register(healthRoutes({ checkReady: deps.checkReady }));
+  const app = Fastify({
+    loggerInstance: deps.logger,
+    genReqId: (req) => newCorrelationId(req.headers['x-correlation-id']),
+  });
+  app.addHook('onSend', async (req, reply) => {
+    reply.header('x-correlation-id', req.id);
+  });
+  app.register(healthRoutes({ checkReady: deps.checkReady, readyTimeoutMs: deps.readyTimeoutMs }));
   if (deps.whatsappProvider && deps.db && deps.inboundEventsRepo && deps.outboxRepo) {
     app.register(
       whatsappWebhookRoutes({

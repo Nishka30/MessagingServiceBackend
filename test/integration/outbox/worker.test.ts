@@ -67,7 +67,7 @@ describe('OutboxWorker', () => {
     for (let i = 1; i <= 5; i++) await worker.runOnce(future(i * 10 * 60_000));
     const job = await repo.getById(id);
     expect(job!.state).toBe('dead');
-    expect(job!.attempts).toBe(2); // third failure goes straight to dead
+    expect(job!.attempts).toBe(3); // final attempt is counted
     expect(job!.lastError).toBe('always');
     expect(alert).toHaveBeenCalledTimes(1);
   });
@@ -79,7 +79,71 @@ describe('OutboxWorker', () => {
     const job = await repo.getById(id);
     expect(job!.state).toBe('dead');
     expect(job!.lastError).toBe('no handler for type gb_identify');
-    expect(alert).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0]![0]).toContain('gb_identify');
+  });
+
+  it('truncates and scrubs the alert text', async () => {
+    const reg = new HandlerRegistry();
+    reg.register('relay_to_telegram', async () => {
+      throw new Error(
+        'fetch https://api.telegram.org/bot123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ012345/sendMessage failed ' + 'x'.repeat(2000),
+      );
+    });
+    const { worker, alert } = make(reg);
+    await repo.enqueue({ type: 'relay_to_telegram', payload: {} });
+    for (let i = 1; i <= 5; i++) await worker.runOnce(future(i * 10 * 60_000));
+    const text = alert.mock.calls[0]![0];
+    expect(text.length).toBeLessThanOrEqual(500);
+    expect(text).not.toContain('https://');
+    expect(text).not.toContain('ABCDEFGHIJKLMNOPQRSTUVWXYZ012345');
+  });
+
+  it('a hung alert does not block the batch', async () => {
+    const reg = new HandlerRegistry();
+    reg.register('relay_to_telegram', async () => {
+      throw new Error('always');
+    });
+    const worker = new OutboxWorker({
+      repo,
+      registry: reg,
+      alerter: { alert: () => new Promise<void>(() => {}) },
+      logger,
+      maxAttempts: 1,
+      backoffBaseMs: 1000,
+      pollIntervalMs: 10,
+      alertTimeoutMs: 50,
+    });
+    const { id } = await repo.enqueue({ type: 'relay_to_telegram', payload: {} });
+    const t0 = Date.now();
+    await worker.runOnce(future(1000));
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect((await repo.getById(id))!.state).toBe('dead');
+  });
+
+  it('stop() gives up after the drain timeout', async () => {
+    const reg = new HandlerRegistry();
+    let started = 0;
+    reg.register('relay_to_telegram', async () => {
+      started++;
+      await new Promise(() => {});
+    });
+    const worker = new OutboxWorker({
+      repo,
+      registry: reg,
+      alerter: { alert: async () => {} },
+      logger,
+      maxAttempts: 3,
+      backoffBaseMs: 1000,
+      pollIntervalMs: 10,
+      stopTimeoutMs: 100,
+    });
+    await repo.enqueue({ type: 'relay_to_telegram', payload: {} });
+    worker.start();
+    await vi.waitFor(() => expect(started).toBe(1));
+    const t0 = Date.now();
+    await worker.stop();
+    expect(Date.now() - t0).toBeLessThan(2000);
   });
 
   it('isolates a failing job from the rest of the batch', async () => {

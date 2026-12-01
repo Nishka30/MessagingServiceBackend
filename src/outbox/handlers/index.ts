@@ -1,3 +1,4 @@
+import type { Logger } from 'pino';
 import type { Db } from '../../db/client.js';
 import { ConversationsRepo } from '../../db/conversations.repo.js';
 import { MessagesRepo } from '../../db/messages.repo.js';
@@ -17,7 +18,7 @@ import { makeTelegramEnrich } from './telegram-enrich.js';
 
 export function registerInboundPipeline(
   registry: HandlerRegistry,
-  d: { db: Db; outbox: OutboxRepo; gb: GuidedBoostClient; telegram: TelegramSender; agentChatId: string },
+  d: { db: Db; outbox: OutboxRepo; gb: GuidedBoostClient; telegram: TelegramSender; agentChatId: string; logger?: Logger },
 ): void {
   const conversations = new ConversationsRepo(d.db);
   const messages = new MessagesRepo(d.db);
@@ -41,6 +42,7 @@ export function registerOutboundPipeline(
     telegram: TelegramSender;
     agentChatId: string;
     whatsapp: WaSender;
+    logger?: Logger;
   },
 ): void {
   const conversations = new ConversationsRepo(d.db);
@@ -57,6 +59,6 @@ export function registerOutboundPipeline(
     }),
   );
   registry.register('gb_record_outbound', makeGbRecordOutbound({ messages, gb: d.gb }));
-  registry.register('handle_whatsapp_status', makeHandleWhatsappStatus({ messages, outbox: d.outbox }));
+  registry.register('handle_whatsapp_status', makeHandleWhatsappStatus({ messages, outbox: d.outbox, logger: d.logger }));
   registry.register('gb_update_status', makeGbUpdateStatus({ gb: d.gb }));
 }

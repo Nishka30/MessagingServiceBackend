@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { inRequestContext } from '../../logging/request-context.js';
 import { handleTelegramReply, type TelegramReplyDeps } from '../../usecases/handle-telegram-reply.js';
 import type { TelegramProvider } from '../../providers/telegram/provider.js';
 
@@ -6,7 +7,7 @@ export type TelegramWebhookDeps = TelegramReplyDeps & { provider: TelegramProvid
 
 export function telegramWebhookRoutes(deps: TelegramWebhookDeps) {
   return async function (app: FastifyInstance): Promise<void> {
-    app.post('/webhooks/telegram', async (req, reply) => {
+    app.post('/webhooks/telegram', (req, reply) => inRequestContext(req, async () => {
       const header = req.headers['x-telegram-bot-api-secret-token'];
       if (typeof header !== 'string' || !deps.provider.verifySecret(header)) {
         return reply.code(401).send();
@@ -25,6 +26,6 @@ export function telegramWebhookRoutes(deps: TelegramWebhookDeps) {
         return reply.code(500).send();
       }
       return reply.code(200).send();
-    });
+    }));
   };
 }

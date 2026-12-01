@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { inRequestContext } from '../../logging/request-context.js';
 import type { Db } from '../../db/client.js';
 import type { InboundEventsRepo } from '../../db/inbound-events.repo.js';
 import type { OutboxRepo } from '../../outbox/repo.js';
@@ -31,7 +32,7 @@ export function whatsappWebhookRoutes(deps: WhatsAppWebhookDeps) {
       return reply.code(200).type('text/plain').send(challenge);
     });
 
-    app.post('/webhooks/whatsapp', async (req, reply) => {
+    app.post('/webhooks/whatsapp', (req, reply) => inRequestContext(req, async () => {
       const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
       const sig = req.headers['x-hub-signature-256'];
       if (typeof sig !== 'string' || !deps.provider.verifySignature(rawBody, sig)) {
@@ -87,6 +88,6 @@ export function whatsappWebhookRoutes(deps: WhatsAppWebhookDeps) {
       // Any failure -> 500 so Meta redelivers; dedup + idempotency keys make retries safe.
       if (failed) return reply.code(500).send();
       return reply.code(200).send();
-    });
+    }));
   };
 }

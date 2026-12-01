@@ -7,6 +7,7 @@ import { runMigrations } from './db/migrate.js';
 import { ConversationsRepo } from './db/conversations.repo.js';
 import { TelegramRelaysRepo } from './db/telegram-relays.repo.js';
 import { InboundEventsRepo } from './db/inbound-events.repo.js';
+import { createShutdown } from './lifecycle/shutdown.js';
 import { OutboxRepo } from './outbox/repo.js';
 import { HandlerRegistry } from './outbox/registry.js';
 import { OutboxWorker } from './outbox/worker.js';
@@ -25,6 +26,7 @@ async function main(): Promise<void> {
     createLogger('info').fatal((err as Error).message);
     process.exit(1);
   }
+  const logger = createLogger(config.LOG_LEVEL);
   const handle = await getDb(config);
   await runMigrations(handle);
   const telegram = config.TELEGRAM_BOT_TOKEN
@@ -33,8 +35,9 @@ async function main(): Promise<void> {
         webhookSecret: config.TELEGRAM_WEBHOOK_SECRET ?? '',
       })
     : undefined;
+  const outboxRepo = new OutboxRepo(handle.db);
   const app = buildApp({
-    logger: createLogger(config.LOG_LEVEL),
+    logger,
     // Only expose the webhook when an app secret is configured (never verify against an empty secret).
     whatsappProvider: config.META_APP_SECRET
       ? new WhatsAppCloudProvider({
@@ -47,7 +50,7 @@ async function main(): Promise<void> {
       : undefined,
     db: handle.db,
     inboundEventsRepo: new InboundEventsRepo(handle.db),
-    outboxRepo: new OutboxRepo(handle.db),
+    outboxRepo,
     // Only expose the webhook when the secret is configured (verifySecret rejects an empty one anyway).
     telegramProvider: config.TELEGRAM_WEBHOOK_SECRET ? telegram : undefined,
     conversationsRepo: new ConversationsRepo(handle.db),
@@ -61,21 +64,21 @@ async function main(): Promise<void> {
   if (!config.META_APP_SECRET) {
     app.log.warn('META_APP_SECRET not set: /webhooks/whatsapp is NOT registered');
   }
-  app.addHook('onClose', async () => {
-    await handle.close();
-  });
-  const logger = createLogger(config.LOG_LEVEL);
   // Unknown types dead-letter, so every live job type needs a handler registered here.
   const registry = new HandlerRegistry();
   const notConfigured = async (): Promise<never> => {
-    throw new Error('telegram not configured (TELEGRAM_BOT_TOKEN)');
+    throw new Error('telegram not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_AGENT_CHAT_ID)');
   };
+  // An unset agent chat id must fail like "not configured", never send to an empty chat.
+  const agentChatId = config.TELEGRAM_AGENT_CHAT_ID;
+  const telegramReady = telegram && agentChatId ? telegram : undefined;
   const pipelineDeps = {
     db: handle.db,
-    outbox: new OutboxRepo(handle.db),
+    outbox: outboxRepo,
+    logger,
     gb: createGuidedBoostClient(config),
-    telegram: telegram ?? { send: notConfigured, editMessage: notConfigured },
-    agentChatId: config.TELEGRAM_AGENT_CHAT_ID ?? '',
+    telegram: telegramReady ?? { send: notConfigured, editMessage: notConfigured },
+    agentChatId: agentChatId ?? '',
   };
   registerInboundPipeline(registry, pipelineDeps);
   registerOutboundPipeline(registry, {
@@ -89,7 +92,7 @@ async function main(): Promise<void> {
     }),
   });
   const worker = new OutboxWorker({
-    repo: new OutboxRepo(handle.db),
+    repo: outboxRepo,
     registry,
     alerter: new TelegramAlerter(telegram, config.TELEGRAM_AGENT_CHAT_ID, logger),
     logger,
@@ -98,9 +101,13 @@ async function main(): Promise<void> {
     pollIntervalMs: config.OUTBOX_POLL_INTERVAL_MS,
   });
   worker.start();
-  app.addHook('onClose', async () => {
-    await worker.stop();
-  });
+  // Single deterministic sequence: stop HTTP, drain the worker, close the DB.
+  const shutdown = createShutdown({ app, worker, db: handle, logger });
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(sig, () => {
+      void shutdown().then(() => process.exit(0));
+    });
+  }
   await app.listen({ port: config.PORT, host: '0.0.0.0' });
 }
 

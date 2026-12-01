@@ -1,4 +1,5 @@
 import { eq, sql, type SQL } from 'drizzle-orm';
+import { getCorrelationId } from '../logging/request-context.js';
 import type { Db } from '../db/client.js';
 import { outbox, type OutboxType } from '../db/schema.js';
 
@@ -44,9 +45,16 @@ export class OutboxRepo {
   constructor(private readonly db: Db) {}
 
   async enqueue(job: EnqueueInput, exec: Db = this.db): Promise<{ id: string; inserted: boolean }> {
+    // Thread the ambient correlation id through the payload so the worker can log it.
+    const cid = getCorrelationId();
+    const raw = job.payload ?? {};
+    const payload =
+      cid && typeof raw === 'object' && !Array.isArray(raw) && !('correlationId' in raw)
+        ? { ...(raw as object), correlationId: cid }
+        : raw;
     const values = {
       type: job.type,
-      payload: job.payload ?? {},
+      payload,
       idempotencyKey: job.idempotencyKey ?? null,
       ...(job.nextAttemptAt ? { nextAttemptAt: job.nextAttemptAt } : {}),
     };
@@ -111,7 +119,7 @@ export class OutboxRepo {
   async markDead(id: string, lastError: string): Promise<void> {
     await this.db
       .update(outbox)
-      .set({ state: 'dead', lastError, updatedAt: new Date() })
+      .set({ state: 'dead', attempts: sql`${outbox.attempts} + 1`, lastError, updatedAt: new Date() })
       .where(eq(outbox.id, id));
   }
 }
