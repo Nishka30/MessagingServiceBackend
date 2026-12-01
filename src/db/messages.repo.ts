@@ -90,4 +90,24 @@ export class MessagesRepo {
   async setGbMessageId(id: string, gbMessageId: string): Promise<void> {
     await this.db.update(messages).set({ gbMessageId }).where(eq(messages.id, id));
   }
+
+  /** Updates the outbound message carrying this provider id. Returns the row, or undefined when none matched. */
+  async updateStatusByProviderId(
+    providerMessageId: string,
+    status: string,
+    now: Date = new Date(),
+  ): Promise<MessageRow | undefined> {
+    const [row] = await this.db
+      .update(messages)
+      .set({ status, statusUpdatedAt: now })
+      .where(
+        and(
+          eq(messages.provider, 'whatsapp'),
+          eq(messages.direction, 'outbound'),
+          eq(messages.providerMessageId, providerMessageId),
+        ),
+      )
+      .returning();
+    return row;
+  }
 }

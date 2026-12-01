@@ -11,6 +11,8 @@ import { makeGbRecordOutbound } from './gb-record-outbound.js';
 import { makeWaSendOutbound, type WaSender } from './wa-send-outbound.js';
 import { makeGbRecordInbound } from './gb-record-inbound.js';
 import { makeRelayToTelegram, type TelegramSender } from './relay-to-telegram.js';
+import { makeHandleWhatsappStatus } from '../../usecases/handle-whatsapp-status.js';
+import { makeGbUpdateStatus } from './gb-update-status.js';
 import { makeTelegramEnrich } from './telegram-enrich.js';
 
 export function registerInboundPipeline(
@@ -55,4 +57,6 @@ export function registerOutboundPipeline(
     }),
   );
   registry.register('gb_record_outbound', makeGbRecordOutbound({ messages, gb: d.gb }));
+  registry.register('handle_whatsapp_status', makeHandleWhatsappStatus({ messages, outbox: d.outbox }));
+  registry.register('gb_update_status', makeGbUpdateStatus({ gb: d.gb }));
 }
