@@ -23,4 +23,15 @@ describe('loadConfig', () => {
   it('rejects an invalid GUIDED_BOOST_MODE', () => {
     expect(() => loadConfig({ DATABASE_URL: 'x', GUIDED_BOOST_MODE: 'bogus' })).toThrow(/GUIDED_BOOST_MODE/);
   });
+
+  it('treats blank optionals as unset', () => {
+    const cfg = loadConfig({ DATABASE_URL: 'x', META_APP_SECRET: '', TELEGRAM_BOT_TOKEN: '' });
+    expect(cfg.META_APP_SECRET).toBeUndefined();
+    expect(cfg.TELEGRAM_BOT_TOKEN).toBeUndefined();
+  });
+
+  it('rejects an invalid PORT and an invalid LOG_LEVEL', () => {
+    expect(() => loadConfig({ DATABASE_URL: 'x', PORT: 'abc' })).toThrow(/PORT/);
+    expect(() => loadConfig({ DATABASE_URL: 'x', LOG_LEVEL: 'loud' })).toThrow(/LOG_LEVEL/);
+  });
 });

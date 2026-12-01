@@ -8,7 +8,7 @@
     "skipLibCheck": true,
     "outDir": "dist",
     "rootDir": ".",
-    "noEmit": false,
+    "noEmit": true,
     "types": ["node"]
   },
   "include": ["src", "test", "vitest.config.ts"]

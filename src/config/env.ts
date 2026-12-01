@@ -1,12 +1,15 @@
 import { z } from 'zod';
 
-const optionalStr = z.string().min(1).optional();
+const optionalStr = z.preprocess(
+  (v) => (v === '' ? undefined : v),
+  z.string().min(1).optional(),
+);
 
 export const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   PORT: z.coerce.number().int().positive().default(3000),
   NODE_ENV: z.string().default('development'),
-  LOG_LEVEL: z.string().default('info'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
   META_WHATSAPP_PHONE_NUMBER_ID: optionalStr,
   META_WHATSAPP_ACCESS_TOKEN: optionalStr,
