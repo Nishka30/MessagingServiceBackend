@@ -14,8 +14,8 @@ export interface NewInboundEvent {
 export class InboundEventsRepo {
   constructor(private readonly db: Db) {}
 
-  async insertIfNew(event: NewInboundEvent): Promise<{ inserted: boolean; id: string }> {
-    const rows = await this.db
+  async insertIfNew(event: NewInboundEvent, exec: Db = this.db): Promise<{ inserted: boolean; id: string }> {
+    const rows = await exec
       .insert(inboundEvents)
       .values({
         eventKey: event.eventKey,
@@ -28,7 +28,7 @@ export class InboundEventsRepo {
       .onConflictDoNothing({ target: inboundEvents.eventKey })
       .returning({ id: inboundEvents.id });
     if (rows[0]) return { inserted: true, id: rows[0].id };
-    const [existing] = await this.db
+    const [existing] = await exec
       .select({ id: inboundEvents.id })
       .from(inboundEvents)
       .where(eq(inboundEvents.eventKey, event.eventKey));

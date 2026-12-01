@@ -35,6 +35,18 @@ describe('parseWhatsAppWebhook', () => {
     expect(msg?.text).toBeUndefined();
     expect(msg?.media).toEqual({ type: 'image', id: 'media1', mimeType: 'image/jpeg', filename: undefined, caption: 'cap' });
   });
+  it('falls back to a valid ISO timestamp when timestamp is missing/NaN', () => {
+    const ev = parseWhatsAppWebhook(wrap({ messages: [{ from: '1', id: 'x', type: 'text', text: { body: 'a' } }] }), 'acme');
+    const ts = ev[0]!.kind === 'message' ? ev[0]!.message.timestamp : '';
+    expect(Number.isNaN(new Date(ts).getTime())).toBe(false);
+  });
+  it('skips items without id / status', () => {
+    const ev = parseWhatsAppWebhook(
+      wrap({ messages: [{ from: '1', type: 'text', text: { body: 'a' } }], statuses: [{ id: 's1', timestamp: '1' }, { status: 'sent' }] }),
+      'acme',
+    );
+    expect(ev).toEqual([]);
+  });
   it('returns [] for empty/missing shapes', () => {
     expect(parseWhatsAppWebhook(wrap({}), 'acme')).toEqual([]);
     expect(parseWhatsAppWebhook({ entry: [] }, 'acme')).toEqual([]);

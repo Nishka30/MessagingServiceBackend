@@ -31,6 +31,7 @@ async function main(): Promise<void> {
           defaultBrand: config.DEFAULT_BRAND,
         })
       : undefined,
+    db: handle.db,
     inboundEventsRepo: new InboundEventsRepo(handle.db),
     outboxRepo: new OutboxRepo(handle.db),
     checkReady: async () => {
@@ -38,6 +39,9 @@ async function main(): Promise<void> {
       return true;
     },
   });
+  if (!config.META_APP_SECRET) {
+    app.log.warn('META_APP_SECRET not set: /webhooks/whatsapp is NOT registered');
+  }
   app.addHook('onClose', async () => {
     await handle.close();
   });

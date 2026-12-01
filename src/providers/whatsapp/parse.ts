@@ -17,6 +17,7 @@ export function parseWhatsAppWebhook(body: unknown, defaultBrand: string): Inbou
       const value = change?.value;
       for (const m of value?.messages ?? []) {
         try {
+          if (typeof m?.id !== 'string' || !m.id) continue;
           const isText = m.type === 'text';
           const mediaObj = isText ? undefined : (m[m.type] as WaMedia | undefined);
           events.push({
@@ -46,6 +47,7 @@ export function parseWhatsAppWebhook(body: unknown, defaultBrand: string): Inbou
       }
       for (const s of value?.statuses ?? []) {
         try {
+          if (typeof s?.id !== 'string' || !s.id || typeof s.status !== 'string' || !s.status) continue;
           events.push({
             kind: 'status',
             status: {

@@ -43,7 +43,7 @@ const d = (v: string | Date) => (v instanceof Date ? v : new Date(v));
 export class OutboxRepo {
   constructor(private readonly db: Db) {}
 
-  async enqueue(job: EnqueueInput): Promise<{ id: string; inserted: boolean }> {
+  async enqueue(job: EnqueueInput, exec: Db = this.db): Promise<{ id: string; inserted: boolean }> {
     const values = {
       type: job.type,
       payload: job.payload ?? {},
@@ -51,19 +51,19 @@ export class OutboxRepo {
       ...(job.nextAttemptAt ? { nextAttemptAt: job.nextAttemptAt } : {}),
     };
     if (job.idempotencyKey) {
-      const rows = await this.db
+      const rows = await exec
         .insert(outbox)
         .values(values)
         .onConflictDoNothing({ target: outbox.idempotencyKey })
         .returning({ id: outbox.id });
       if (rows[0]) return { id: rows[0].id, inserted: true };
-      const [existing] = await this.db
+      const [existing] = await exec
         .select({ id: outbox.id })
         .from(outbox)
         .where(eq(outbox.idempotencyKey, job.idempotencyKey));
       return { id: existing!.id, inserted: false };
     }
-    const [row] = await this.db.insert(outbox).values(values).returning({ id: outbox.id });
+    const [row] = await exec.insert(outbox).values(values).returning({ id: outbox.id });
     return { id: row!.id, inserted: true };
   }
 

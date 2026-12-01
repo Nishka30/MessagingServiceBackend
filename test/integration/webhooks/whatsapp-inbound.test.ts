@@ -15,9 +15,19 @@ const TOKEN = 'verify-token';
 let h: DbHandle;
 let app: FastifyInstance;
 
+let failKey: string | null = null;
+let failing: InboundEventsRepo;
 beforeEach(async () => {
+  failKey = null;
   h = await getDb({ DATABASE_URL: 'memory://' });
   await runMigrations(h);
+  const real = new InboundEventsRepo(h.db);
+  failing = {
+    insertIfNew: async (e, x) => {
+      if (e.eventKey === failKey) throw new Error('db blip');
+      return real.insertIfNew(e, x);
+    },
+  } as InboundEventsRepo;
   app = buildApp({
     logger: pino({ level: 'silent' }),
     whatsappProvider: new WhatsAppCloudProvider({
@@ -27,7 +37,8 @@ beforeEach(async () => {
       verifyToken: TOKEN,
       defaultBrand: 'brand',
     }),
-    inboundEventsRepo: new InboundEventsRepo(h.db),
+    db: h.db,
+    inboundEventsRepo: failing,
     outboxRepo: new OutboxRepo(h.db),
   });
   await app.ready();
@@ -132,5 +143,39 @@ describe('POST /webhooks/whatsapp', () => {
     expect(ev).toHaveLength(1);
     expect(ev[0]!.event_key).toBe('msg:wamid.ok');
     expect(await rows('outbox')).toHaveLength(1);
+  });
+  it('500 when one event fails, siblings still persisted, retry succeeds without duplicates', async () => {
+    const body = payload({ messages: [msg('wamid.bad'), msg('wamid.good')] });
+    failKey = 'msg:wamid.bad';
+    expect((await post(body)).statusCode).toBe(500);
+    let ev = await rows('inbound_events');
+    expect(ev.map((e) => e.event_key)).toEqual(['msg:wamid.good']);
+    expect(await rows('outbox')).toHaveLength(1);
+    failKey = null;
+    expect((await post(body)).statusCode).toBe(200);
+    ev = await rows('inbound_events');
+    expect(ev).toHaveLength(2);
+    expect(await rows('outbox')).toHaveLength(2);
+  });
+
+  it('rolls back the inbound row if enqueue fails (atomic)', async () => {
+    const orig = OutboxRepo.prototype.enqueue;
+    OutboxRepo.prototype.enqueue = async () => {
+      throw new Error('enqueue down');
+    };
+    try {
+      expect((await post(payload({ messages: [msg('wamid.1')] }))).statusCode).toBe(500);
+    } finally {
+      OutboxRepo.prototype.enqueue = orig;
+    }
+    expect(await rows('inbound_events')).toHaveLength(0);
+    expect((await post(payload({ messages: [msg('wamid.1')] }))).statusCode).toBe(200);
+    expect(await rows('outbox')).toHaveLength(1);
+  });
+
+  it('skips items with no id', async () => {
+    const r = await post(payload({ messages: [{ type: 'text', text: { body: 'x' } }, msg('wamid.ok')] }));
+    expect(r.statusCode).toBe(200);
+    expect(await rows('inbound_events')).toHaveLength(1);
   });
 });

@@ -1,9 +1,11 @@
 import type { FastifyInstance } from 'fastify';
+import type { Db } from '../../db/client.js';
 import type { InboundEventsRepo } from '../../db/inbound-events.repo.js';
 import type { OutboxRepo } from '../../outbox/repo.js';
 import type { WhatsAppCloudProvider } from '../../providers/whatsapp/provider.js';
 
 export interface WhatsAppWebhookDeps {
+  db: Db;
   provider: WhatsAppCloudProvider;
   inboundEventsRepo: InboundEventsRepo;
   outboxRepo: OutboxRepo;
@@ -42,6 +44,7 @@ export function whatsappWebhookRoutes(deps: WhatsAppWebhookDeps) {
       } catch (err) {
         req.log.error({ err }, 'whatsapp parse failed');
       }
+      let failed = false;
       for (const ev of events) {
         try {
           const isMsg = ev.kind === 'message';
@@ -50,26 +53,39 @@ export function whatsappWebhookRoutes(deps: WhatsAppWebhookDeps) {
             ev.kind === 'message'
               ? `msg:${ev.message.providerMessageId}`
               : `status:${ev.status.providerMessageId}:${ev.status.status}`;
-          const { inserted, id } = await deps.inboundEventsRepo.insertIfNew({
-            eventKey,
-            provider: 'whatsapp',
-            providerMessageId: item.providerMessageId,
-            kind: ev.kind,
-            payload: item,
-            rawPost: body,
-          });
-          if (!inserted) continue;
-          await deps.outboxRepo.enqueue({
-            type: isMsg ? 'process_inbound_whatsapp' : 'handle_whatsapp_status',
-            payload: isMsg
-              ? { inboundEventId: id, message: item }
-              : { inboundEventId: id, status: item },
-            idempotencyKey: eventKey,
+          // Inbound row and its outbox job commit atomically (transactional outbox).
+          await deps.db.transaction(async (tx) => {
+            const exec = tx as unknown as Db;
+            const { inserted, id } = await deps.inboundEventsRepo.insertIfNew(
+              {
+                eventKey,
+                provider: 'whatsapp',
+                providerMessageId: item.providerMessageId,
+                kind: ev.kind,
+                payload: item,
+                rawPost: body,
+              },
+              exec,
+            );
+            if (!inserted) return;
+            await deps.outboxRepo.enqueue(
+              {
+                type: isMsg ? 'process_inbound_whatsapp' : 'handle_whatsapp_status',
+                payload: isMsg
+                  ? { inboundEventId: id, message: item }
+                  : { inboundEventId: id, status: item },
+                idempotencyKey: eventKey,
+              },
+              exec,
+            );
           });
         } catch (err) {
+          failed = true;
           req.log.error({ err }, 'whatsapp inbound event handling failed');
         }
       }
+      // Any failure -> 500 so Meta redelivers; dedup + idempotency keys make retries safe.
+      if (failed) return reply.code(500).send();
       return reply.code(200).send();
     });
   };

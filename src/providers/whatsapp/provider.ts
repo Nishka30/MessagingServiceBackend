@@ -27,6 +27,7 @@ export class WhatsAppCloudProvider implements MessagingProvider {
   verifyChallenge(query: Record<string, unknown>): string | null {
     const challenge = query['hub.challenge'];
     if (
+      this.opts.verifyToken !== '' &&
       query['hub.mode'] === 'subscribe' &&
       query['hub.verify_token'] === this.opts.verifyToken &&
       typeof challenge === 'string'
