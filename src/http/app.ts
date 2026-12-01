@@ -20,6 +20,7 @@ export interface AppDeps {
   telegramProvider?: TelegramProvider;
   conversationsRepo?: ConversationsRepo;
   telegramRelaysRepo?: TelegramRelaysRepo;
+  agentChatId?: string;
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
@@ -42,6 +43,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         conversationsRepo: deps.conversationsRepo,
         relaysRepo: deps.telegramRelaysRepo,
         outboxRepo: deps.outboxRepo,
+        agentChatId: deps.agentChatId,
       }),
     );
   }

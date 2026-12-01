@@ -52,6 +52,7 @@ async function main(): Promise<void> {
     telegramProvider: config.TELEGRAM_WEBHOOK_SECRET ? telegram : undefined,
     conversationsRepo: new ConversationsRepo(handle.db),
     telegramRelaysRepo: new TelegramRelaysRepo(handle.db),
+    agentChatId: config.TELEGRAM_AGENT_CHAT_ID,
     checkReady: async () => {
       await handle.db.execute(sql`select 1`);
       return true;

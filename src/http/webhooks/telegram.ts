@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { handleTelegramReply, type TelegramReplyDeps } from '../../usecases/handle-telegram-reply.js';
 import type { TelegramProvider } from '../../providers/telegram/provider.js';
 
-export type TelegramWebhookDeps = TelegramReplyDeps & { provider: TelegramProvider };
+export type TelegramWebhookDeps = TelegramReplyDeps & { provider: TelegramProvider; agentChatId?: string };
 
 export function telegramWebhookRoutes(deps: TelegramWebhookDeps) {
   return async function (app: FastifyInstance): Promise<void> {
@@ -13,6 +13,10 @@ export function telegramWebhookRoutes(deps: TelegramWebhookDeps) {
       }
       const inbound = deps.provider.parseUpdate(req.body);
       if (!inbound) return reply.code(200).send();
+      // Secret proves Telegram sent it, not which chat. Only the agent chat may drive sends.
+      if (!deps.agentChatId || String(inbound.chatId) !== String(deps.agentChatId)) {
+        return reply.code(200).send();
+      }
       try {
         await handleTelegramReply(deps, inbound);
       } catch (err) {

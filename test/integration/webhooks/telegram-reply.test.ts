@@ -32,6 +32,7 @@ beforeAll(async () => {
     telegramProvider: provider,
     conversationsRepo: new ConversationsRepo(h.db),
     telegramRelaysRepo: new TelegramRelaysRepo(h.db),
+    agentChatId: String(CHAT),
   });
   await app.ready();
 });
@@ -50,12 +51,12 @@ beforeEach(async () => {
 const rows = async (table: string) =>
   (await h.db.execute(sql.raw(`select * from ${table}`))).rows as Record<string, any>[];
 const jobs = async () => (await rows('outbox')).filter((r) => r.type === 'wa_send_outbound');
-const post = (message: Record<string, unknown>, secret: string = SECRET, updateId = 1) =>
+const post = (message: Record<string, unknown>, secret: string = SECRET, updateId = 1, chatId = CHAT) =>
   app.inject({
     method: 'POST',
     url: '/webhooks/telegram',
     headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
-    payload: JSON.stringify({ update_id: updateId, message: { chat: { id: CHAT }, date: 1, ...message } }),
+    payload: JSON.stringify({ update_id: updateId, message: { chat: { id: chatId }, date: 1, ...message } }),
   });
 const seedConv = async (phone: string, at: string) => {
   const r = await h.db.execute(
@@ -112,6 +113,19 @@ describe('POST /webhooks/telegram', () => {
     const j = await jobs();
     expect(j).toHaveLength(1);
     expect(j[0].payload).toEqual({ conversationId: c, text: 'original draft' });
+  });
+
+  it('update from a non-agent chat is ignored entirely', async () => {
+    const c = await seedConv('15550001', '2026-01-01T00:00:00Z');
+    await seedRelay(100, c, 'relay');
+    const before = (await rows('telegram_relays')).length;
+    const r1 = await post({ message_id: 7, text: 'evil' }, SECRET, 1, 999);
+    const r2 = await post({ message_id: 8, text: 'evil2', reply_to_message: { message_id: 100, chat: { id: 999 } } }, SECRET, 2, 999);
+    expect(r1.statusCode).toBe(200);
+    expect(r2.statusCode).toBe(200);
+    expect(await jobs()).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+    expect(await rows('telegram_relays')).toHaveLength(before);
   });
 
   it('reply_to unknown message -> notice, nothing enqueued', async () => {
