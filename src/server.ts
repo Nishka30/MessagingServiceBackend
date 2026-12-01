@@ -11,6 +11,8 @@ import { OutboxWorker } from './outbox/worker.js';
 import { TelegramAlerter } from './alerting/telegram-alerter.js';
 import { TelegramProvider } from './providers/telegram/provider.js';
 import { WhatsAppCloudProvider } from './providers/whatsapp/provider.js';
+import { createGuidedBoostClient } from './guidedboost/index.js';
+import { registerInboundPipeline } from './outbox/handlers/index.js';
 
 async function main(): Promise<void> {
   let config: AppConfig;
@@ -56,8 +58,18 @@ async function main(): Promise<void> {
         webhookSecret: config.TELEGRAM_WEBHOOK_SECRET ?? '',
       })
     : undefined;
-  // Handlers are registered by later tasks; unknown types dead-letter.
+  // Unknown types dead-letter, so every live job type needs a handler registered here.
   const registry = new HandlerRegistry();
+  const notConfigured = async (): Promise<never> => {
+    throw new Error('telegram not configured (TELEGRAM_BOT_TOKEN)');
+  };
+  registerInboundPipeline(registry, {
+    db: handle.db,
+    outbox: new OutboxRepo(handle.db),
+    gb: createGuidedBoostClient(config),
+    telegram: telegram ?? { send: notConfigured, editMessage: notConfigured },
+    agentChatId: config.TELEGRAM_AGENT_CHAT_ID ?? '',
+  });
   const worker = new OutboxWorker({
     repo: new OutboxRepo(handle.db),
     registry,
