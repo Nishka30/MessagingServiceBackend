@@ -70,7 +70,7 @@ const post = (body: unknown, signature?: string) => {
   });
 };
 const rows = async (table: string) =>
-  (await h.db.execute(sql.raw(`select * from ${table}`))).rows as Record<string, unknown>[];
+  ((await h.db.execute(sql.raw(`select * from ${table}`))) as unknown as { rows: Record<string, unknown>[] }).rows;
 
 describe('GET /webhooks/whatsapp', () => {
   it('echoes challenge', async () => {

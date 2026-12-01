@@ -49,7 +49,7 @@ beforeEach(async () => {
 });
 
 const rows = async (table: string) =>
-  (await h.db.execute(sql.raw(`select * from ${table}`))).rows as Record<string, any>[];
+  ((await h.db.execute(sql.raw(`select * from ${table}`))) as unknown as { rows: Record<string, any>[] }).rows;
 const jobs = async () => (await rows('outbox')).filter((r) => r.type === 'wa_send_outbound');
 const post = (message: Record<string, unknown>, secret: string = SECRET, updateId = 1, chatId = CHAT) =>
   app.inject({
@@ -62,7 +62,7 @@ const seedConv = async (phone: string, at: string) => {
   const r = await h.db.execute(
     sql`insert into conversations (brand, wa_phone, person_key, last_inbound_at) values ('b', ${phone}, ${'b:' + phone}, ${at}) returning id`,
   );
-  return (r.rows[0] as { id: string }).id;
+  return (r as unknown as { rows: { id: string }[] }).rows[0]!.id;
 };
 const seedRelay = async (msgId: number, convId: string, kind: string, draft: string | null = null) =>
   h.db.execute(
