@@ -4,6 +4,9 @@ import { createLogger } from './logging/logger.js';
 import { buildApp } from './http/app.js';
 import { getDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
+import { InboundEventsRepo } from './db/inbound-events.repo.js';
+import { OutboxRepo } from './outbox/repo.js';
+import { WhatsAppCloudProvider } from './providers/whatsapp/provider.js';
 
 async function main(): Promise<void> {
   let config: AppConfig;
@@ -18,6 +21,18 @@ async function main(): Promise<void> {
   await runMigrations(handle);
   const app = buildApp({
     logger: createLogger(config.LOG_LEVEL),
+    // Only expose the webhook when an app secret is configured (never verify against an empty secret).
+    whatsappProvider: config.META_APP_SECRET
+      ? new WhatsAppCloudProvider({
+          phoneNumberId: config.META_WHATSAPP_PHONE_NUMBER_ID ?? '',
+          accessToken: config.META_WHATSAPP_ACCESS_TOKEN ?? '',
+          appSecret: config.META_APP_SECRET,
+          verifyToken: config.META_WEBHOOK_VERIFY_TOKEN ?? '',
+          defaultBrand: config.DEFAULT_BRAND,
+        })
+      : undefined,
+    inboundEventsRepo: new InboundEventsRepo(handle.db),
+    outboxRepo: new OutboxRepo(handle.db),
     checkReady: async () => {
       await handle.db.execute(sql`select 1`);
       return true;
