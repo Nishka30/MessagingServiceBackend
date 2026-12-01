@@ -15,6 +15,13 @@
       "when": 1796148089001,
       "tag": "0001_simple_orphan",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796149071629,
+      "tag": "0002_zippy_mesmero",
+      "breakpoints": true
     }
   ]
 }

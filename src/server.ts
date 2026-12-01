@@ -35,7 +35,7 @@ async function main(): Promise<void> {
         webhookSecret: config.TELEGRAM_WEBHOOK_SECRET ?? '',
       })
     : undefined;
-  const outboxRepo = new OutboxRepo(handle.db);
+  const outboxRepo = new OutboxRepo(handle.db, config.OUTBOX_VISIBILITY_TIMEOUT_MS);
   const app = buildApp({
     logger,
     // Only expose the webhook when an app secret is configured (never verify against an empty secret).

@@ -29,6 +29,7 @@ export const envSchema = z.object({
 
   OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().positive().default(8),
   OUTBOX_BACKOFF_BASE_MS: z.coerce.number().int().positive().default(1000),
+  OUTBOX_VISIBILITY_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
 });
 

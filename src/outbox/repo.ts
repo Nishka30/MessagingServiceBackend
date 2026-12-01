@@ -14,11 +14,19 @@ export interface EnqueueInput {
 }
 
 /** Atomic claim: lock due rows (other claimers skip them) and flip them to in_progress. */
-export function claimQuery(now: Date, limit: number): SQL {
-  return sql`update outbox set state = 'in_progress', updated_at = now()
+export const DEFAULT_VISIBILITY_TIMEOUT_MS = 120_000;
+
+/**
+ * Atomic claim: lock due rows (other claimers skip them) and flip them to in_progress.
+ * Also reclaims in_progress jobs whose claim is older than the visibility timeout (crashed/killed worker).
+ */
+export function claimQuery(now: Date, limit: number, visibilityTimeoutMs: number = DEFAULT_VISIBILITY_TIMEOUT_MS): SQL {
+  const staleBefore = new Date(now.getTime() - visibilityTimeoutMs);
+  return sql`update outbox set state = 'in_progress', claimed_at = ${now.toISOString()}::timestamptz, updated_at = now()
     where id in (
       select id from outbox
-      where state = 'pending' and next_attempt_at <= ${now.toISOString()}::timestamptz
+      where (state = 'pending' and next_attempt_at <= ${now.toISOString()}::timestamptz)
+         or (state = 'in_progress' and claimed_at < ${staleBefore.toISOString()}::timestamptz)
       order by next_attempt_at
       for update skip locked
       limit ${limit}
@@ -35,6 +43,7 @@ type RawOutboxRow = {
   attempts: number;
   next_attempt_at: string | Date;
   last_error: string | null;
+  claimed_at: string | Date | null;
   created_at: string | Date;
   updated_at: string | Date;
 };
@@ -42,7 +51,10 @@ type RawOutboxRow = {
 const d = (v: string | Date) => (v instanceof Date ? v : new Date(v));
 
 export class OutboxRepo {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly visibilityTimeoutMs: number = DEFAULT_VISIBILITY_TIMEOUT_MS,
+  ) {}
 
   async enqueue(job: EnqueueInput, exec: Db = this.db): Promise<{ id: string; inserted: boolean }> {
     // Thread the ambient correlation id through the payload so the worker can log it.
@@ -76,7 +88,7 @@ export class OutboxRepo {
   }
 
   async claimDue(limit: number, now: Date = new Date()): Promise<OutboxJob[]> {
-    const res = (await this.db.execute(claimQuery(now, limit))) as unknown as { rows: RawOutboxRow[] };
+    const res = (await this.db.execute(claimQuery(now, limit, this.visibilityTimeoutMs))) as unknown as { rows: RawOutboxRow[] };
     return res.rows.map((r) => ({
       id: r.id,
       type: r.type,
@@ -86,6 +98,7 @@ export class OutboxRepo {
       attempts: r.attempts,
       nextAttemptAt: d(r.next_attempt_at),
       lastError: r.last_error,
+      claimedAt: r.claimed_at ? d(r.claimed_at) : null,
       createdAt: d(r.created_at),
       updatedAt: d(r.updated_at),
     }));

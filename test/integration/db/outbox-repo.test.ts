@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { getDb, type DbHandle } from '../../../src/db/client.js';
 import { runMigrations } from '../../../src/db/migrate.js';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { OutboxRepo, claimQuery } from '../../../src/outbox/repo.js';
 
 let h: DbHandle;
@@ -60,6 +61,23 @@ describe('OutboxRepo', () => {
     const dead = await repo.getById(b.id);
     expect(dead!.state).toBe('dead');
     expect(dead!.lastError).toBe('fatal');
+  });
+
+  it('reclaims an orphaned in_progress job past the visibility timeout, not a recent one', async () => {
+    const r = new OutboxRepo(h.db, 60_000);
+    const old = await r.enqueue({ type: 'gb_identify', payload: {} });
+    const recent = await r.enqueue({ type: 'gb_update_status', payload: {} });
+    const now = new Date();
+    const at = (ms: number) => new Date(now.getTime() - ms).toISOString();
+    await h.db.execute(sql`update outbox set state = 'in_progress', claimed_at = ${at(120_000)}::timestamptz where id = ${old.id}`);
+    await h.db.execute(sql`update outbox set state = 'in_progress', claimed_at = ${at(5_000)}::timestamptz where id = ${recent.id}`);
+    const jobs = await r.claimDue(10, now);
+    expect(jobs.map((j) => j.id)).toEqual([old.id]);
+    expect(jobs[0]!.claimedAt!.getTime()).toBe(now.getTime());
+    await r.markSucceeded(old.id);
+    expect((await r.getById(old.id))!.state).toBe('succeeded');
+    expect((await r.getById(recent.id))!.state).toBe('in_progress'); // still owned
+    expect(await r.claimDue(10, now)).toHaveLength(0); // terminal jobs are never reclaimed
   });
 
   it('claim SQL uses FOR UPDATE SKIP LOCKED', () => {
