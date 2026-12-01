@@ -6,6 +6,10 @@ import { getDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 import { InboundEventsRepo } from './db/inbound-events.repo.js';
 import { OutboxRepo } from './outbox/repo.js';
+import { HandlerRegistry } from './outbox/registry.js';
+import { OutboxWorker } from './outbox/worker.js';
+import { TelegramAlerter } from './alerting/telegram-alerter.js';
+import { TelegramProvider } from './providers/telegram/provider.js';
 import { WhatsAppCloudProvider } from './providers/whatsapp/provider.js';
 
 async function main(): Promise<void> {
@@ -44,6 +48,28 @@ async function main(): Promise<void> {
   }
   app.addHook('onClose', async () => {
     await handle.close();
+  });
+  const logger = createLogger(config.LOG_LEVEL);
+  const telegram = config.TELEGRAM_BOT_TOKEN
+    ? new TelegramProvider({
+        botToken: config.TELEGRAM_BOT_TOKEN,
+        webhookSecret: config.TELEGRAM_WEBHOOK_SECRET ?? '',
+      })
+    : undefined;
+  // Handlers are registered by later tasks; unknown types dead-letter.
+  const registry = new HandlerRegistry();
+  const worker = new OutboxWorker({
+    repo: new OutboxRepo(handle.db),
+    registry,
+    alerter: new TelegramAlerter(telegram, config.TELEGRAM_AGENT_CHAT_ID, logger),
+    logger,
+    maxAttempts: config.OUTBOX_MAX_ATTEMPTS,
+    backoffBaseMs: config.OUTBOX_BACKOFF_BASE_MS,
+    pollIntervalMs: config.OUTBOX_POLL_INTERVAL_MS,
+  });
+  worker.start();
+  app.addHook('onClose', async () => {
+    await worker.stop();
   });
   await app.listen({ port: config.PORT, host: '0.0.0.0' });
 }
