@@ -16,7 +16,10 @@ export class FakeGuidedBoostClient implements GuidedBoostClient {
   private readonly byIdempotencyKey = new Map<string, RecordResult>();
   private msgSeq = 0;
 
-  constructor(private readonly agentSettings: AgentSettings = { telegramChatId: undefined }) {}
+  constructor(
+    private readonly agentSettings: AgentSettings = { telegramChatId: undefined },
+    private readonly agentActive = false,
+  ) {}
 
   async identifyGuest(req: IdentifyRequest): Promise<IdentifyResult> {
     const key = personKey(req.brand, req.phone);
@@ -45,6 +48,10 @@ export class FakeGuidedBoostClient implements GuidedBoostClient {
 
   async getAgentMessagingSettings(_req: { brand: string }): Promise<AgentSettings> {
     return { ...this.agentSettings };
+  }
+
+  async getAgentActivity(_req: { brand: string; phone: string }): Promise<{ activeWithin45Min: boolean }> {
+    return { activeWithin45Min: this.agentActive };
   }
 
   private record(idempotencyKey: string | undefined, store: (id: string) => void): RecordResult {

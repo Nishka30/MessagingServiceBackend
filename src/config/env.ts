@@ -24,6 +24,7 @@ export const envSchema = z.object({
   GUIDED_BOOST_MODE: z.enum(['fake', 'http']).default('fake'),
   GUIDED_BOOST_BASE_URL: optionalStr,
   GUIDED_BOOST_API_KEY: optionalStr,
+  GUIDED_BOOST_AGENT_ID: optionalStr,
 
   DEFAULT_BRAND: z.string().min(1).default('Himalayan Wonders'),
 

@@ -110,7 +110,7 @@ Both endpoints must be reachable over public HTTPS (use a tunnel for local testi
 
 All GB access is behind the `GuidedBoostClient` interface (`src/guidedboost/client.ts`). A working `FakeGuidedBoostClient` is what runs today (`GUIDED_BOOST_MODE=fake`), and all tests use it.
 
-To go live, edit **only** `src/guidedboost/http-client.ts`: the isolated `wire` mapping stub, where every operation currently throws `NotWiredError`. Then set `GUIDED_BOOST_MODE=http`, `GUIDED_BOOST_BASE_URL` and `GUIDED_BOOST_API_KEY`. Nothing else should change.
+The HTTP adapter lives entirely in `src/guidedboost/http-client.ts` (paths, JSON keys and mapping are ASSUMED and marked "confirm against GB contract"). To go live set `GUIDED_BOOST_MODE=http`, `GUIDED_BOOST_BASE_URL`, `GUIDED_BOOST_API_KEY` (and optionally `GUIDED_BOOST_AGENT_ID`). Http mode fails fast at startup if the URL or key is missing.
 
 **What David must supply** (none of this is assumed or invented in the code; these are open questions):
 

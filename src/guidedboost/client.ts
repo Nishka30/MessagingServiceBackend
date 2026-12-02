@@ -20,6 +20,7 @@ export interface IdentifyResult {
   trip?: string;
   guestFirstName?: string;
   agent?: Record<string, unknown>;
+  agentActiveWithin45Min?: boolean;
 }
 
 // adapter-owned: finalize field mapping against David's contract
@@ -71,4 +72,5 @@ export interface GuidedBoostClient {
   recordOutboundMessage(req: RecordOutboundRequest): Promise<RecordResult>;
   updateMessageStatus(req: StatusUpdateRequest): Promise<void>;
   getAgentMessagingSettings(req: { brand: string }): Promise<AgentSettings>;
+  getAgentActivity(req: { brand: string; phone: string }): Promise<{ activeWithin45Min: boolean }>;
 }
