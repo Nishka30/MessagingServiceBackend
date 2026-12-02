@@ -3,13 +3,6 @@ import type {
   RecordInboundRequest, RecordOutboundRequest, RecordResult, StatusUpdateRequest,
 } from './client.js';
 
-export class NotWiredError extends Error {
-  constructor(message = "TODO: wire to David's contract") {
-    super(message);
-    this.name = 'NotWiredError';
-  }
-}
-
 export class GuidedBoostHttpError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -157,6 +150,9 @@ export class HttpGuidedBoostClient implements GuidedBoostClient {
   private readonly wire: ReturnType<typeof makeWire>;
 
   constructor(readonly opts: HttpGuidedBoostOpts) {
+    if (!opts.baseUrl || !opts.apiKey) {
+      throw new Error('HttpGuidedBoostClient requires baseUrl and apiKey');
+    }
     this.wire = makeWire(opts);
   }
 

@@ -112,7 +112,7 @@ All GB access is behind the `GuidedBoostClient` interface (`src/guidedboost/clie
 
 The HTTP adapter lives entirely in `src/guidedboost/http-client.ts` (paths, JSON keys and mapping are ASSUMED and marked "confirm against GB contract"). To go live set `GUIDED_BOOST_MODE=http`, `GUIDED_BOOST_BASE_URL`, `GUIDED_BOOST_API_KEY` (and optionally `GUIDED_BOOST_AGENT_ID`). Http mode fails fast at startup if the URL or key is missing.
 
-**What David must supply** (none of this is assumed or invented in the code; these are open questions):
+**What David must supply** (the adapter is wired using an ASSUMED wire format - paths, methods and JSON keys - that must be confirmed against the live GB contract; the single place to adjust is `src/guidedboost/http-client.ts`. Open questions):
 
 1. The HTTP contract (endpoints, methods, auth scheme, request and response schemas) for each of:
    - identify (resolve/create a person from a WhatsApp number)

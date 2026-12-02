@@ -55,7 +55,7 @@ describe('record messages', () => {
     const scope = gb().post('/api/messaging/messages', {
       direction: 'inbound', brand: 'B', phone: '+1', conversationId: 'c1',
       messageId: 'wamid.1', text: null, media, status: 'received',
-    }).reply(200, { messageId: 'gbm-1' });
+    }).matchHeader('content-type', /application\/json/).reply(200, { messageId: 'gbm-1' });
     const r = await mk().recordInboundMessage({
       brand: 'B', phone: '+1', gbConversationId: 'c1', providerMessageId: 'wamid.1', media, status: 'received',
     });
@@ -66,7 +66,7 @@ describe('record messages', () => {
     const scope = gb().post('/api/messaging/messages', {
       direction: 'inbound', brand: 'B', phone: '+1', conversationId: null,
       messageId: 'w2', text: 'yo', media: null, status: 'received',
-    }).reply(200, { messageId: 'g2' });
+    }).matchHeader('content-type', /application\/json/).reply(200, { messageId: 'g2' });
     await mk().recordInboundMessage({ brand: 'B', phone: '+1', providerMessageId: 'w2', text: 'yo', status: 'received' });
     scope.done();
   });
@@ -74,7 +74,7 @@ describe('record messages', () => {
     const scope = gb().post('/api/messaging/messages', {
       direction: 'outbound', brand: 'B', phone: '+1', conversationId: 'c1',
       messageId: 'wamid.9', text: 'out', status: 'sent', failureReason: null, agent: 'agent-7',
-    }).reply(200, { messageId: 'gbm-9' });
+    }).matchHeader('content-type', /application\/json/).reply(200, { messageId: 'gbm-9' });
     const r = await mk('agent-7').recordOutboundMessage({
       brand: 'B', phone: '+1', gbConversationId: 'c1', providerMessageId: 'wamid.9', text: 'out', status: 'sent',
     });
@@ -84,6 +84,7 @@ describe('record messages', () => {
   it('outbound: omits agent when not configured; nulls for absent fields', async () => {
     let captured: Record<string, unknown> | undefined;
     gb().post('/api/messaging/messages', (b) => { captured = b as Record<string, unknown>; return true; })
+      .matchHeader('content-type', /application\/json/)
       .reply(200, { messageId: 'gbm-10' });
     await mk().recordOutboundMessage({ brand: 'B', phone: '+1', text: 'x', status: 'failed', failureReason: 'boom' });
     expect(captured).toEqual({
@@ -102,7 +103,7 @@ describe('record messages', () => {
 describe('updateMessageStatus', () => {
   it('serializes and resolves; a repeated update is the same normal call', async () => {
     const body = { messageId: 'wamid.1', status: 'delivered', gbMessageId: 'gbm-1' };
-    const scope = gb().post('/api/messaging/status', body).times(2).reply(200, {});
+    const scope = gb().post('/api/messaging/status', body).matchHeader('content-type', /application\/json/).times(2).reply(200, {});
     const c = mk();
     const req = { providerMessageId: 'wamid.1', status: 'delivered', gbMessageId: 'gbm-1' };
     await expect(c.updateMessageStatus(req)).resolves.toBeUndefined();
@@ -110,7 +111,7 @@ describe('updateMessageStatus', () => {
     scope.done();
   });
   it('sends gbMessageId null when absent; empty 2xx body ok', async () => {
-    const scope = gb().post('/api/messaging/status', { messageId: 'w', status: 'read', gbMessageId: null }).reply(204);
+    const scope = gb().post('/api/messaging/status', { messageId: 'w', status: 'read', gbMessageId: null }).matchHeader('content-type', /application\/json/).reply(204);
     await mk().updateMessageStatus({ providerMessageId: 'w', status: 'read' });
     scope.done();
   });
@@ -144,7 +145,7 @@ describe('auth + errors', () => {
   });
   it('5xx on every operation throws with .status and truncated body', async () => {
     const big = 'x'.repeat(5000);
-    nock(BASE).persist().post(/.*/).reply(500, big).get(/.*/).reply(500, big);
+    nock(BASE, { reqheaders: { 'X-Lead-API-Key': KEY } }).persist().post(/.*/).reply(500, big).get(/.*/).reply(500, big);
     const c = mk();
     const calls: Array<() => Promise<unknown>> = [
       () => c.identifyGuest({ brand: 'B', phone: '1', text: 't' }),
@@ -166,6 +167,13 @@ describe('auth + errors', () => {
     gb().post('/api/messaging/status').reply(404, 'nope');
     const err = (await mk().updateMessageStatus({ providerMessageId: 'w', status: 's' }).catch((e) => e)) as { status?: number };
     expect(err.status).toBe(404);
+  });
+});
+
+describe('constructor guard', () => {
+  it('throws without baseUrl or apiKey', () => {
+    expect(() => new HttpGuidedBoostClient({ apiKey: 'k' })).toThrow(/baseUrl and apiKey/);
+    expect(() => new HttpGuidedBoostClient({ baseUrl: 'http://x', apiKey: '' })).toThrow(/baseUrl and apiKey/);
   });
 });
 
