@@ -28,6 +28,16 @@ describe('parseWhatsAppWebhook', () => {
       provider: 'whatsapp', providerMessageId: 'wamid.1', status: 'delivered',
       timestamp: new Date(1700000000 * 1000).toISOString(), raw: s } }]);
   });
+  it('extracts profile name by wa_id, else first contact, else omits', () => {
+    const contacts = [{ wa_id: '9999', profile: { name: 'Other' } }, { wa_id: '4915', profile: { name: 'Asha K' } }];
+    const get = (v: object) => {
+      const ev = parseWhatsAppWebhook(wrap(v), 'acme');
+      return ev[0]!.kind === 'message' ? ev[0]!.message : null;
+    };
+    expect(get({ contacts, messages: [textMsg('a')] })?.profileName).toBe('Asha K');
+    expect(get({ contacts: [{ wa_id: '1', profile: { name: 'First' } }], messages: [textMsg('a')] })?.profileName).toBe('First');
+    expect(get({ messages: [textMsg('a')] }) && 'profileName' in get({ messages: [textMsg('a')] })!).toBe(false);
+  });
   it('parses image media without text', () => {
     const m = { from: '4915', id: 'i1', timestamp: '1700000000', type: 'image', image: { id: 'media1', mime_type: 'image/jpeg', caption: 'cap' } };
     const ev = parseWhatsAppWebhook(wrap({ messages: [m] }), 'acme');

@@ -1,30 +1,42 @@
+import type { MediaRef } from '../providers/provider.types.js';
 import type {
-  AgentSettings, GuidedBoostClient, IdentifyRequest, IdentifyResult,
+  AgentSettings, GbAgent, GuidedBoostClient, IdentifyRequest, IdentifyResult,
   RecordInboundRequest, RecordOutboundRequest, RecordResult, StatusUpdateRequest,
 } from './client.js';
 
 export class GuidedBoostHttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number | undefined,
+    message: string,
+    readonly retryable: boolean,
+  ) {
     super(message);
     this.name = 'GuidedBoostHttpError';
   }
 }
 
-export interface HttpGuidedBoostOpts { baseUrl?: string; apiKey?: string; agentId?: string }
+export interface HttpGuidedBoostOpts { baseUrl?: string; apiKey?: string; agentEmail?: string }
 
 // ---------------------------------------------------------------------------
-// ASSUMED -- CONFIRM AGAINST GB CONTRACT.
 // This is the ONLY place GB transport, paths, methods, JSON keys and mapping live.
-// Non-2xx => throw (with `.status`); the outbox worker handles retry. No retry here.
+// Contract verified against the Guided Boost repo. Non-2xx => GuidedBoostHttpError
+// (`.status`, `.retryable`); the outbox worker handles retry. No retry here.
 // ---------------------------------------------------------------------------
 const TIMEOUT_MS = 10_000;
 const MAX_BODY_IN_ERROR = 500;
+
+/** 5xx, 429, 408 retry; 404 retries only on message-status (message not recorded yet); other 4xx do not. */
+function isRetryable(status: number, retry404: boolean): boolean {
+  if (status >= 500 || status === 429 || status === 408) return true;
+  return status === 404 && retry404;
+}
 
 async function call(
   opts: HttpGuidedBoostOpts,
   method: 'GET' | 'POST',
   path: string,
   body?: unknown,
+  retry404 = false,
 ): Promise<unknown> {
   const base = (opts.baseUrl ?? '').replace(/\/+$/, '');
   const headers: Record<string, string> = {
@@ -32,17 +44,26 @@ async function call(
     Accept: 'application/json',
   };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(base + path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  const text = await res.text();
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(base + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    text = await res.text();
+  } catch (err) {
+    // network / timeout / abort: no status, retryable. Message never includes headers.
+    const reason = err instanceof Error ? err.name : 'error';
+    throw new GuidedBoostHttpError(undefined, `Guided Boost ${method} ${path} transport failure (${reason})`, true);
+  }
   if (!res.ok) {
     throw new GuidedBoostHttpError(
       res.status,
       `Guided Boost ${method} ${path} failed: ${res.status} ${text.slice(0, MAX_BODY_IN_ERROR)}`,
+      isRetryable(res.status, retry404),
     );
   }
   if (!text) return {};
@@ -65,83 +86,103 @@ function requireStr(v: unknown, what: string): string {
 
 function parseRecordResult(raw: unknown): RecordResult {
   const o = isObj(raw) ? raw : {};
-  return { gbMessageId: requireStr(o.messageId, 'messageId') };
+  return { gbMessageId: requireStr(o.message_id, 'message_id') };
 }
 
-const q = encodeURIComponent;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function mediaArray(m: MediaRef | undefined): Record<string, unknown>[] {
+  if (!m) return [];
+  return [{
+    type: m.type,
+    provider_media_id: m.id ?? null,
+    mime_type: m.mimeType ?? null,
+    filename: m.filename ?? null,
+    caption: m.caption ?? null,
+  }];
+}
+
+function messageBody(
+  direction: 'inbound' | 'outbound',
+  req: RecordInboundRequest | RecordOutboundRequest,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    conversation_id: req.conversationId,
+    channel: 'whatsapp',
+    direction,
+    provider_message_id: req.providerMessageId,
+    text: req.text ?? null,
+    media: mediaArray('media' in req ? req.media : undefined),
+    status: req.status,
+  };
+  if (req.leadId && UUID_RE.test(req.leadId)) body.lead_id = req.leadId;
+  if (req.sentAt) body.sent_at = req.sentAt;
+  return body;
+}
 
 function makeWire(opts: HttpGuidedBoostOpts) {
   return {
-    // assumed -- confirm against GB contract: POST /api/messaging/identify
+    // POST /api/messaging/identify
     async identify(req: IdentifyRequest): Promise<IdentifyResult> {
-      const raw = await call(opts, 'POST', '/api/messaging/identify', {
-        brand: req.brand, phone: req.phone, text: req.text,
-      });
+      const body: Record<string, unknown> = { brand: req.brand, phone: req.phone, text: req.text };
+      if (req.profile_name) body.profile_name = req.profile_name;
+      const raw = await call(opts, 'POST', '/api/messaging/identify', body);
       const o = isObj(raw) ? raw : {};
-      const person = isObj(o.person) ? o.person : {};
+      const guest = isObj(o.guest) ? o.guest : {};
       const lead = isObj(o.lead) ? o.lead : {};
+      const owner = isObj(o.owner) ? o.owner : undefined;
+      const trip = isObj(o.trip) ? o.trip : undefined;
+      const agents = isObj(o.agents) ? o.agents : {};
+      const m = o.matched_by;
       return {
-        gbConversationId: requireStr(o.conversationId, 'conversationId'),
-        gbPersonId: requireStr(person.id, 'person.id'),
-        guestFirstName: str(person.firstName),
-        gbLeadId: requireStr(lead.id, 'lead.id'),
-        leadOwner: str(lead.owner),
-        trip: str(o.trip),
-        agentActiveWithin45Min:
-          typeof o.agentActiveWithin45Min === 'boolean' ? o.agentActiveWithin45Min : undefined,
+        gbConversationId: requireStr(o.conversation_id, 'conversation_id'),
+        gbPersonId: requireStr(o.person_id, 'person_id'),
+        gbLeadId: requireStr(lead.lead_id, 'lead.lead_id'),
+        matchedBy: m === 'reference' || m === 'phone' || m === 'new' ? m : undefined,
+        guestFirstName: str(guest.first_name),
+        leadOwner: owner ? (str(owner.name) ?? str(owner.email)) : undefined,
+        trip: trip ? str(trip.name) : undefined,
+        agentActiveWithin45Min: typeof agents.active === 'boolean' ? agents.active : undefined,
       };
     },
 
-    // assumed -- confirm against GB contract: POST /api/messaging/messages (messageId = Meta id = dedup key)
+    // POST /api/messaging/messages (GB stores once per provider_message_id; created:false is success)
     async recordInbound(req: RecordInboundRequest): Promise<RecordResult> {
-      return parseRecordResult(await call(opts, 'POST', '/api/messaging/messages', {
-        direction: 'inbound',
-        brand: req.brand,
-        phone: req.phone,
-        conversationId: req.gbConversationId ?? null,
-        messageId: req.providerMessageId,
-        text: req.text ?? null,
-        media: req.media ?? null,
-        status: req.status,
-      }));
+      return parseRecordResult(await call(opts, 'POST', '/api/messaging/messages', messageBody('inbound', req)));
     },
 
-    // assumed -- confirm against GB contract: POST /api/messaging/messages
     async recordOutbound(req: RecordOutboundRequest): Promise<RecordResult> {
-      const body: Record<string, unknown> = {
-        direction: 'outbound',
-        brand: req.brand,
-        phone: req.phone,
-        conversationId: req.gbConversationId ?? null,
-        messageId: req.providerMessageId ?? null,
-        text: req.text,
-        status: req.status,
-        failureReason: req.failureReason ?? null,
-      };
-      if (opts.agentId) body.agent = opts.agentId;
+      const body = messageBody('outbound', req);
+      const email = req.agentEmail ?? opts.agentEmail;
+      if (email) body.agent_email = email;
       return parseRecordResult(await call(opts, 'POST', '/api/messaging/messages', body));
     },
 
-    // assumed -- confirm against GB contract: POST /api/messaging/status (repeats accepted server-side)
+    // POST /api/messaging/message-status; 404 = message not recorded yet => retryable
     async updateStatus(req: StatusUpdateRequest): Promise<void> {
-      await call(opts, 'POST', '/api/messaging/status', {
-        messageId: req.providerMessageId,
+      const body: Record<string, unknown> = {
+        channel: 'whatsapp',
+        provider_message_id: req.providerMessageId,
         status: req.status,
-        gbMessageId: req.gbMessageId ?? null,
-      });
+      };
+      if (req.at) body.at = req.at;
+      if (req.error) body.error = req.error;
+      await call(opts, 'POST', '/api/messaging/message-status', body, true);
     },
 
-    // assumed -- confirm against GB contract: GET /api/messaging/agent-settings?brand=
-    async agentSettings(req: { brand: string }): Promise<AgentSettings> {
-      const raw = await call(opts, 'GET', `/api/messaging/agent-settings?brand=${q(req.brand)}`);
-      return isObj(raw) ? (raw as AgentSettings) : {};
+    // GET /api/messaging/agents (no query params; read-only)
+    async agentSettings(): Promise<AgentSettings> {
+      const raw = await call(opts, 'GET', '/api/messaging/agents');
+      const list = isObj(raw) && Array.isArray(raw.agents) ? (raw.agents as GbAgent[]) : [];
+      const tg = list.find((a) => isObj(a) && a.app === 'telegram' && a.enabled === true && str(a.chat_id));
+      return { agents: list, ...(tg ? { telegramChatId: tg.chat_id } : {}) };
     },
 
-    // assumed -- confirm against GB contract: GET /api/messaging/activity?brand=&phone=
-    async agentActivity(req: { brand: string; phone: string }): Promise<{ activeWithin45Min: boolean }> {
-      const raw = await call(opts, 'GET', `/api/messaging/activity?brand=${q(req.brand)}&phone=${q(req.phone)}`);
-      const v = isObj(raw) ? raw.agentActiveWithin45Min : undefined;
-      return { activeWithin45Min: typeof v === 'boolean' ? v : false };
+    // GET /api/messaging/activity (no query params)
+    async agentActivity(): Promise<{ activeWithin45Min: boolean }> {
+      const raw = await call(opts, 'GET', '/api/messaging/activity');
+      const agents = isObj(raw) && isObj(raw.agents) ? raw.agents : {};
+      return { activeWithin45Min: agents.active === true };
     },
   };
 }
@@ -160,8 +201,8 @@ export class HttpGuidedBoostClient implements GuidedBoostClient {
   recordInboundMessage(req: RecordInboundRequest): Promise<RecordResult> { return this.wire.recordInbound(req); }
   recordOutboundMessage(req: RecordOutboundRequest): Promise<RecordResult> { return this.wire.recordOutbound(req); }
   updateMessageStatus(req: StatusUpdateRequest): Promise<void> { return this.wire.updateStatus(req); }
-  getAgentMessagingSettings(req: { brand: string }): Promise<AgentSettings> { return this.wire.agentSettings(req); }
-  getAgentActivity(req: { brand: string; phone: string }): Promise<{ activeWithin45Min: boolean }> {
-    return this.wire.agentActivity(req);
+  getAgentMessagingSettings(_req?: { brand?: string }): Promise<AgentSettings> { return this.wire.agentSettings(); }
+  getAgentActivity(_req?: { brand?: string; phone?: string }): Promise<{ activeWithin45Min: boolean }> {
+    return this.wire.agentActivity();
   }
 }

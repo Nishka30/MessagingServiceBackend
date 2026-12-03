@@ -125,7 +125,8 @@ export class OutboxWorker {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const attempts = job.attempts + 1;
-      if (attempts >= this.o.maxAttempts) {
+      const nonRetryable = (err as { retryable?: unknown } | null)?.retryable === false;
+      if (nonRetryable || attempts >= this.o.maxAttempts) {
         await this.deadLetter(job, msg, attempts, logger);
       } else {
         await repo.markRetry(job.id, nextAttemptAt(attempts, this.o.backoffBaseMs, now), msg);

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { FakeGuidedBoostClient } from '../../../src/guidedboost/fake-client.js';
 
 const inbound = (idempotencyKey?: string) => ({
-  brand: 'B', phone: '+1 555', providerMessageId: 'p1', status: 'received', idempotencyKey,
+  conversationId: 'c1', providerMessageId: 'p1', status: 'received', idempotencyKey,
 });
 
 describe('FakeGuidedBoostClient', () => {
@@ -32,7 +32,7 @@ describe('FakeGuidedBoostClient', () => {
       (await c.recordInboundMessage(inbound('a'))).gbMessageId,
       (await c.recordInboundMessage(inbound('b'))).gbMessageId,
       (await c.recordInboundMessage(inbound())).gbMessageId,
-      (await c.recordOutboundMessage({ brand: 'B', phone: '1', text: 't', status: 'sent' })).gbMessageId,
+      (await c.recordOutboundMessage({ conversationId: 'c1', providerMessageId: 'o1', text: 't', status: 'sent' })).gbMessageId,
     ];
     expect(new Set(ids).size).toBe(4);
     expect(ids[0]).toBe('gb-msg-1');

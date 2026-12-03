@@ -39,6 +39,7 @@ export function makeProcessInboundWhatsapp(deps: ProcessInboundDeps): OutboxHand
         brand: message.brand,
         phone: convo.waPhone,
         text: message.text ?? '',
+        ...(message.profileName ? { profileName: message.profileName } : {}),
         media: message.media ?? null,
       },
     });

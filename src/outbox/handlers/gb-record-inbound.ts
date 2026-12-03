@@ -16,10 +16,12 @@ export function makeGbRecordInbound(deps: GbRecordInboundDeps): OutboxHandler {
     const convo = await deps.conversations.getById(p.conversationId);
     const msg = await deps.messages.getById(p.messageId);
     if (!convo || !msg) throw new Error('gb_record_inbound: missing conversation or message');
+    // Identify hasn't resolved the GB conversation yet: throw so the outbox retries.
+    if (!convo.gbConversationId) throw new Error('gb_record_inbound: gb conversation not resolved yet');
     const r = await deps.gb.recordInboundMessage({
-      brand: convo.brand,
-      phone: convo.waPhone,
-      gbConversationId: convo.gbConversationId ?? undefined,
+      conversationId: convo.gbConversationId,
+      leadId: convo.latestGbLeadId ?? undefined,
+      sentAt: msg.createdAt instanceof Date ? msg.createdAt.toISOString() : undefined,
       providerMessageId: msg.providerMessageId ?? msg.id,
       text: msg.text ?? undefined,
       media: (msg.media as MediaRef | null) ?? undefined,

@@ -11,8 +11,8 @@ export interface HandleWhatsappStatusDeps {
 /** Payload as enqueued by the WhatsApp webhook: { inboundEventId, status: { providerMessageId, status, ... } }. */
 export function makeHandleWhatsappStatus(deps: HandleWhatsappStatusDeps): OutboxHandler {
   return async (job) => {
-    const p = job.payload as { status: { providerMessageId: string; status: string } };
-    const { providerMessageId, status } = p.status;
+    const p = job.payload as { status: { providerMessageId: string; status: string; timestamp?: string } };
+    const { providerMessageId, status, timestamp } = p.status;
     const row = await deps.messages.updateStatusByProviderId(providerMessageId, status);
     if (!row) {
       // Unknown id (not ours, or raced ahead of the send row): ack and drop rather than dead-letter.
@@ -21,7 +21,7 @@ export function makeHandleWhatsappStatus(deps: HandleWhatsappStatusDeps): Outbox
     }
     await deps.outbox.enqueue({
       type: 'gb_update_status',
-      payload: { providerMessageId, status, ...(row.gbMessageId ? { gbMessageId: row.gbMessageId } : {}) },
+      payload: { providerMessageId, status, ...(timestamp ? { at: timestamp } : {}) },
       idempotencyKey: `gbstatus:${providerMessageId}:${status}`,
     });
   };

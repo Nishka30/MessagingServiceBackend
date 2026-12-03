@@ -1,185 +1,185 @@
 import nock from 'nock';
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
-import { HttpGuidedBoostClient } from '../../../src/guidedboost/http-client.js';
-import { FakeGuidedBoostClient } from '../../../src/guidedboost/fake-client.js';
+import { HttpGuidedBoostClient, GuidedBoostHttpError } from '../../../src/guidedboost/http-client.js';
 
 const BASE = 'https://gb.example.test';
 const KEY = 'test-key';
 const hdrs = { reqheaders: { 'x-lead-api-key': KEY, accept: 'application/json' } };
-const mk = (agentId?: string) => new HttpGuidedBoostClient({ baseUrl: `${BASE}/`, apiKey: KEY, agentId });
+const mk = (agentEmail?: string) => new HttpGuidedBoostClient({ baseUrl: `${BASE}/`, apiKey: KEY, agentEmail });
 const gb = () => nock(BASE, hdrs);
+const LEAD = '11111111-2222-3333-4444-555555555555';
 
 beforeAll(() => nock.disableNetConnect());
 afterEach(() => nock.cleanAll());
 
 const identifyOk = {
-  conversationId: 'c1', person: { id: 'p1', firstName: 'Asha' },
-  lead: { id: 'l1', owner: 'sam' }, trip: 'Everest', agentActiveWithin45Min: true,
+  asOf: 'x', conversation_id: 'c1', matched_by: 'phone', person_id: 'p1',
+  guest: { name: 'Asha K', first_name: 'Asha' },
+  lead: { lead_id: 'l1', status: 'open', created: false, created_at: null },
+  owner: { name: 'Sam', email: 'sam@x.test' }, trip: { name: 'Everest', starts_on: null },
+  agents: { active: true, last_active_at: null, window_minutes: 45 },
 };
 
 describe('identify', () => {
-  it('serializes exactly and maps the response', async () => {
-    const scope = gb().post('/api/messaging/identify', { brand: 'B', phone: '+1', text: 'hi' })
+  it('sends exact body and maps full response', async () => {
+    const scope = gb().post('/api/messaging/identify', { brand: 'B', phone: '+1', text: 'hi', profile_name: 'Asha K' })
       .matchHeader('content-type', 'application/json').reply(200, identifyOk);
-    const r = await mk().identifyGuest({ brand: 'B', phone: '+1', text: 'hi' });
+    const r = await mk().identifyGuest({ brand: 'B', phone: '+1', text: 'hi', profile_name: 'Asha K' });
     expect(r).toEqual({
-      gbConversationId: 'c1', gbPersonId: 'p1', guestFirstName: 'Asha',
-      gbLeadId: 'l1', leadOwner: 'sam', trip: 'Everest', agentActiveWithin45Min: true,
+      gbConversationId: 'c1', gbPersonId: 'p1', gbLeadId: 'l1', matchedBy: 'phone',
+      guestFirstName: 'Asha', leadOwner: 'Sam', trip: 'Everest', agentActiveWithin45Min: true,
     });
     scope.done();
   });
-  it('parses a brand-new-lead shaped response (optional fields absent/null)', async () => {
+  it('omits profile_name when absent; owner falls back to email', async () => {
+    const scope = gb().post('/api/messaging/identify', { brand: 'B', phone: '+1', text: null })
+      .reply(200, { ...identifyOk, owner: { name: null, email: 'sam@x.test' } });
+    expect((await mk().identifyGuest({ brand: 'B', phone: '+1', text: null })).leadOwner).toBe('sam@x.test');
+    scope.done();
+  });
+  it('new-lead response: owner/trip null -> undefined', async () => {
     gb().post('/api/messaging/identify').reply(200, {
-      conversationId: 'c2', person: { id: 'p2' }, lead: { id: 'l2', owner: null }, trip: null,
+      ...identifyOk, matched_by: 'new', owner: null, trip: null,
+      lead: { lead_id: 'l2', status: null, created: true, created_at: 't' },
     });
-    const r = await mk().identifyGuest({ brand: 'B', phone: '+2', text: 'hello' });
-    expect(r.gbLeadId).toBe('l2');
+    const r = await mk().identifyGuest({ brand: 'B', phone: '+1', text: 'hi' });
     expect(r.leadOwner).toBeUndefined();
     expect(r.trip).toBeUndefined();
-    expect(r.guestFirstName).toBeUndefined();
-    expect(r.agentActiveWithin45Min).toBeUndefined();
+    expect(r.matchedBy).toBe('new');
+    expect(r.gbLeadId).toBe('l2');
   });
-  it.each([
-    ['conversationId', { person: { id: 'p' }, lead: { id: 'l' } }],
-    ['person.id', { conversationId: 'c', person: {}, lead: { id: 'l' } }],
-    ['lead.id', { conversationId: 'c', person: { id: 'p' }, lead: {} }],
-  ])('throws when %s missing', async (_n, body) => {
-    gb().post('/api/messaging/identify').reply(200, body);
-    await expect(mk().identifyGuest({ brand: 'B', phone: '1', text: 't' })).rejects.toThrow(/malformed/);
+  it.each(['conversation_id', 'person_id'])('malformed: missing %s throws', async (k) => {
+    gb().post('/api/messaging/identify').reply(200, { ...identifyOk, [k]: undefined });
+    await expect(mk().identifyGuest({ brand: 'B', phone: '+1', text: 'hi' })).rejects.toThrow(/malformed/);
+  });
+  it('malformed: missing lead.lead_id throws', async () => {
+    gb().post('/api/messaging/identify').reply(200, { ...identifyOk, lead: {} });
+    await expect(mk().identifyGuest({ brand: 'B', phone: '+1', text: 'hi' })).rejects.toThrow(/malformed/);
   });
 });
 
-describe('record messages', () => {
-  it('inbound: body carries Meta messageId (dedup key); maps gbMessageId', async () => {
-    const media = { kind: 'image', providerMediaId: 'm1' } as never;
+describe('record message', () => {
+  it('inbound: snake_case, media array, no brand/phone', async () => {
     const scope = gb().post('/api/messaging/messages', {
-      direction: 'inbound', brand: 'B', phone: '+1', conversationId: 'c1',
-      messageId: 'wamid.1', text: null, media, status: 'received',
-    }).matchHeader('content-type', /application\/json/).reply(200, { messageId: 'gbm-1' });
+      conversation_id: 'c1', channel: 'whatsapp', direction: 'inbound', provider_message_id: 'wamid.1',
+      text: null,
+      media: [{ type: 'image', provider_media_id: 'm1', mime_type: 'image/jpeg', filename: null, caption: 'cap' }],
+      status: 'received', lead_id: LEAD, sent_at: '2026-01-01T00:00:00.000Z',
+    }).reply(200, { asOf: 'x', message_id: 'gm1', created: true, conversation_id: 'c1', lead_id: LEAD, status: 'received' });
     const r = await mk().recordInboundMessage({
-      brand: 'B', phone: '+1', gbConversationId: 'c1', providerMessageId: 'wamid.1', media, status: 'received',
+      conversationId: 'c1', leadId: LEAD, providerMessageId: 'wamid.1', status: 'received',
+      media: { type: 'image', id: 'm1', mimeType: 'image/jpeg', caption: 'cap' }, sentAt: '2026-01-01T00:00:00.000Z',
     });
-    expect(r).toEqual({ gbMessageId: 'gbm-1' });
+    expect(r).toEqual({ gbMessageId: 'gm1' });
     scope.done();
   });
-  it('inbound: nulls for absent conversation/text/media', async () => {
+  it('inbound without media sends [] and drops non-uuid lead_id', async () => {
     const scope = gb().post('/api/messaging/messages', {
-      direction: 'inbound', brand: 'B', phone: '+1', conversationId: null,
-      messageId: 'w2', text: 'yo', media: null, status: 'received',
-    }).matchHeader('content-type', /application\/json/).reply(200, { messageId: 'g2' });
-    await mk().recordInboundMessage({ brand: 'B', phone: '+1', providerMessageId: 'w2', text: 'yo', status: 'received' });
+      conversation_id: 'c1', channel: 'whatsapp', direction: 'inbound', provider_message_id: 'w2',
+      text: 'hi', media: [], status: 'received',
+    }).reply(200, { message_id: 'gm2', created: true });
+    await mk().recordInboundMessage({ conversationId: 'c1', leadId: 'gb-lead-1', providerMessageId: 'w2', text: 'hi', status: 'received' });
     scope.done();
   });
-  it('outbound: includes agent when configured', async () => {
+  it('outbound: agent_email from config, direction outbound, no template', async () => {
     const scope = gb().post('/api/messaging/messages', {
-      direction: 'outbound', brand: 'B', phone: '+1', conversationId: 'c1',
-      messageId: 'wamid.9', text: 'out', status: 'sent', failureReason: null, agent: 'agent-7',
-    }).matchHeader('content-type', /application\/json/).reply(200, { messageId: 'gbm-9' });
-    const r = await mk('agent-7').recordOutboundMessage({
-      brand: 'B', phone: '+1', gbConversationId: 'c1', providerMessageId: 'wamid.9', text: 'out', status: 'sent',
-    });
-    expect(r.gbMessageId).toBe('gbm-9');
+      conversation_id: 'c1', channel: 'whatsapp', direction: 'outbound', provider_message_id: 'wamid.9',
+      text: 'out', media: [], status: 'sent', agent_email: 'a@x.test',
+    }).reply(200, { message_id: 'gm9', created: true });
+    expect(await mk('a@x.test').recordOutboundMessage({ conversationId: 'c1', providerMessageId: 'wamid.9', text: 'out', status: 'sent' }))
+      .toEqual({ gbMessageId: 'gm9' });
     scope.done();
   });
-  it('outbound: omits agent when not configured; nulls for absent fields', async () => {
-    let captured: Record<string, unknown> | undefined;
-    gb().post('/api/messaging/messages', (b) => { captured = b as Record<string, unknown>; return true; })
-      .matchHeader('content-type', /application\/json/)
-      .reply(200, { messageId: 'gbm-10' });
-    await mk().recordOutboundMessage({ brand: 'B', phone: '+1', text: 'x', status: 'failed', failureReason: 'boom' });
-    expect(captured).toEqual({
-      direction: 'outbound', brand: 'B', phone: '+1', conversationId: null,
-      messageId: null, text: 'x', status: 'failed', failureReason: 'boom',
-    });
-    expect('agent' in captured!).toBe(false);
+  it('outbound omits agent_email when unset', async () => {
+    let body: Record<string, unknown> = {};
+    gb().post('/api/messaging/messages', (b) => { body = b as Record<string, unknown>; return true; })
+      .reply(200, { message_id: 'g', created: true });
+    await mk().recordOutboundMessage({ conversationId: 'c1', providerMessageId: 'p', text: 't', status: 'sent' });
+    expect('agent_email' in body).toBe(false);
+    expect('template' in body).toBe(false);
   });
-  it('throws on a record response without messageId', async () => {
+  it('duplicate (created:false) is success', async () => {
+    gb().post('/api/messaging/messages').reply(200, { message_id: 'gm1', created: false });
+    expect((await mk().recordInboundMessage({ conversationId: 'c1', providerMessageId: 'w', status: 'received' })).gbMessageId).toBe('gm1');
+  });
+  it('missing message_id throws', async () => {
     gb().post('/api/messaging/messages').reply(200, {});
-    await expect(mk().recordInboundMessage({ brand: 'B', phone: '1', providerMessageId: 'w', status: 's' }))
-      .rejects.toThrow(/malformed/);
+    await expect(mk().recordInboundMessage({ conversationId: 'c1', providerMessageId: 'w', status: 'received' })).rejects.toThrow(/malformed/);
   });
 });
 
-describe('updateMessageStatus', () => {
-  it('serializes and resolves; a repeated update is the same normal call', async () => {
-    const body = { messageId: 'wamid.1', status: 'delivered', gbMessageId: 'gbm-1' };
-    const scope = gb().post('/api/messaging/status', body).matchHeader('content-type', /application\/json/).times(2).reply(200, {});
-    const c = mk();
-    const req = { providerMessageId: 'wamid.1', status: 'delivered', gbMessageId: 'gbm-1' };
-    await expect(c.updateMessageStatus(req)).resolves.toBeUndefined();
-    await expect(c.updateMessageStatus(req)).resolves.toBeUndefined();
+describe('message status', () => {
+  it('posts to /message-status with at and error', async () => {
+    const scope = gb().post('/api/messaging/message-status', {
+      channel: 'whatsapp', provider_message_id: 'w1', status: 'failed', at: '2026-01-01T00:00:00.000Z', error: 'boom',
+    }).reply(200, { asOf: 'x', message_id: 'gm', status: 'failed', changed: true });
+    await mk().updateMessageStatus({ providerMessageId: 'w1', status: 'failed', at: '2026-01-01T00:00:00.000Z', error: 'boom' });
     scope.done();
   });
-  it('sends gbMessageId null when absent; empty 2xx body ok', async () => {
-    const scope = gb().post('/api/messaging/status', { messageId: 'w', status: 'read', gbMessageId: null }).matchHeader('content-type', /application\/json/).reply(204);
-    await mk().updateMessageStatus({ providerMessageId: 'w', status: 'read' });
-    scope.done();
+  it('404 is retryable', async () => {
+    gb().post('/api/messaging/message-status').reply(404, { error: 'not found' });
+    const e = await mk().updateMessageStatus({ providerMessageId: 'w', status: 'sent' }).catch((x) => x);
+    expect(e).toBeInstanceOf(GuidedBoostHttpError);
+    expect(e.status).toBe(404);
+    expect(e.retryable).toBe(true);
+  });
+  it('404 on messages is not retryable', async () => {
+    gb().post('/api/messaging/messages').reply(404, {});
+    const e = await mk().recordInboundMessage({ conversationId: 'c', providerMessageId: 'w', status: 'received' }).catch((x) => x);
+    expect(e.retryable).toBe(false);
   });
 });
 
-describe('agent settings and activity', () => {
-  it('settings: GET with encoded brand; empty {} does not throw', async () => {
-    const scope = gb().get('/api/messaging/agent-settings').query({ brand: 'Himalayan Wonders' }).reply(200, {});
-    await expect(mk().getAgentMessagingSettings({ brand: 'Himalayan Wonders' })).resolves.toEqual({});
-    scope.done();
-  });
-  it('settings: returns object as-is', async () => {
-    gb().get('/api/messaging/agent-settings').query(true).reply(200, { telegramChatId: '42' });
-    expect((await mk().getAgentMessagingSettings({ brand: 'B' })).telegramChatId).toBe('42');
-  });
-  it('activity: GET with encoded query; maps boolean; defaults false', async () => {
-    const scope = gb().get('/api/messaging/activity?brand=H%20W&phone=%2B1555').reply(200, { agentActiveWithin45Min: true });
-    await expect(mk().getAgentActivity({ brand: 'H W', phone: '+1555' })).resolves.toEqual({ activeWithin45Min: true });
-    scope.done();
-    gb().get('/api/messaging/activity').query(true).reply(200, {});
-    await expect(mk().getAgentActivity({ brand: 'B', phone: '1' })).resolves.toEqual({ activeWithin45Min: false });
-  });
-});
-
-describe('auth + errors', () => {
-  it('every request sends the API key (nock reqheaders would 404 otherwise)', async () => {
-    // Wrong key: no interceptor matches, so the call must fail.
-    const bad = new HttpGuidedBoostClient({ baseUrl: BASE, apiKey: 'other' });
-    gb().get('/api/messaging/agent-settings').query(true).reply(200, {});
-    await expect(bad.getAgentMessagingSettings({ brand: 'B' })).rejects.toThrow();
-  });
-  it('5xx on every operation throws with .status and truncated body', async () => {
-    const big = 'x'.repeat(5000);
-    nock(BASE, { reqheaders: { 'X-Lead-API-Key': KEY } }).persist().post(/.*/).reply(500, big).get(/.*/).reply(500, big);
-    const c = mk();
-    const calls: Array<() => Promise<unknown>> = [
-      () => c.identifyGuest({ brand: 'B', phone: '1', text: 't' }),
-      () => c.recordInboundMessage({ brand: 'B', phone: '1', providerMessageId: 'w', status: 's' }),
-      () => c.recordOutboundMessage({ brand: 'B', phone: '1', text: 't', status: 's' }),
-      () => c.updateMessageStatus({ providerMessageId: 'w', status: 's' }),
-      () => c.getAgentMessagingSettings({ brand: 'B' }),
-      () => c.getAgentActivity({ brand: 'B', phone: '1' }),
+describe('agents / activity', () => {
+  it('agents: GET without query, picks first enabled telegram chat_id', async () => {
+    const agents = [
+      { agent_email: 'a', name: null, brands: [], app: 'telegram', chat_id: 'off', enabled: false },
+      { agent_email: 'b', name: 'B', brands: ['x'], app: 'telegram', chat_id: '42', enabled: true },
     ];
-    for (const fn of calls) {
-      const err = (await fn().then(() => null, (e) => e)) as (Error & { status?: number }) | null;
-      expect(err).toBeInstanceOf(Error);
-      expect(err!.status).toBe(500);
-      expect(err!.message).toContain('500');
-      expect(err!.message.length).toBeLessThan(700);
-    }
+    const scope = gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents });
+    const r = await mk().getAgentMessagingSettings();
+    expect(r.agents).toEqual(agents);
+    expect(r.telegramChatId).toBe('42');
+    scope.done();
   });
-  it('4xx also throws with status', async () => {
-    gb().post('/api/messaging/status').reply(404, 'nope');
-    const err = (await mk().updateMessageStatus({ providerMessageId: 'w', status: 's' }).catch((e) => e)) as { status?: number };
-    expect(err.status).toBe(404);
+  it('agents: empty list does not throw', async () => {
+    gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents: [] });
+    expect(await mk().getAgentMessagingSettings()).toEqual({ agents: [] });
   });
-});
-
-describe('constructor guard', () => {
-  it('throws without baseUrl or apiKey', () => {
-    expect(() => new HttpGuidedBoostClient({ apiKey: 'k' })).toThrow(/baseUrl and apiKey/);
-    expect(() => new HttpGuidedBoostClient({ baseUrl: 'http://x', apiKey: '' })).toThrow(/baseUrl and apiKey/);
+  it('activity: GET without query, maps agents.active', async () => {
+    const scope = gb().get('/api/messaging/activity')
+      .reply(200, { asOf: 'x', agents: { active: true, last_active_at: null, window_minutes: 45 } });
+    expect(await mk().getAgentActivity()).toEqual({ activeWithin45Min: true });
+    scope.done();
   });
 });
 
-describe('fake client additions', () => {
-  it('getAgentActivity is deterministic and configurable', async () => {
-    expect(await new FakeGuidedBoostClient().getAgentActivity({ brand: 'B', phone: '1' })).toEqual({ activeWithin45Min: false });
-    expect(await new FakeGuidedBoostClient(undefined, true).getAgentActivity({ brand: 'B', phone: '1' })).toEqual({ activeWithin45Min: true });
+describe('error policy', () => {
+  it.each([400, 401, 403, 422])('%i is not retryable', async (code) => {
+    gb().post('/api/messaging/identify').reply(code, { error: 'x', fields: {} });
+    const e = await mk().identifyGuest({ brand: 'B', phone: '1', text: null }).catch((x) => x);
+    expect(e.status).toBe(code);
+    expect(e.retryable).toBe(false);
+  });
+  it.each([500, 502, 503, 429, 408])('%i is retryable', async (code) => {
+    gb().post('/api/messaging/identify').reply(code, {});
+    const e = await mk().identifyGuest({ brand: 'B', phone: '1', text: null }).catch((x) => x);
+    expect(e.retryable).toBe(true);
+  });
+  it('network error / timeout is retryable with no status', async () => {
+    gb().post('/api/messaging/identify').replyWithError('socket hang up');
+    const e = await mk().identifyGuest({ brand: 'B', phone: '1', text: null }).catch((x) => x);
+    expect(e).toBeInstanceOf(GuidedBoostHttpError);
+    expect(e.status).toBeUndefined();
+    expect(e.retryable).toBe(true);
+  });
+  it('truncates body and never leaks the key', async () => {
+    gb().post('/api/messaging/identify').reply(400, 'y'.repeat(2000));
+    const e = await mk().identifyGuest({ brand: 'B', phone: '1', text: null }).catch((x) => x);
+    expect(e.message.length).toBeLessThan(650);
+    expect(e.message).not.toContain(KEY);
+  });
+  it('constructor requires baseUrl and apiKey', () => {
+    expect(() => new HttpGuidedBoostClient({ baseUrl: BASE })).toThrow();
   });
 });

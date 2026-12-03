@@ -1,10 +1,17 @@
 import type { InboundEvent, MessageStatus } from '../provider.types.js';
-import type { WaMedia, WaWebhook } from './types.js';
+import type { WaContact, WaMedia, WaWebhook } from './types.js';
 
 const iso = (ts: unknown): string => {
   const d = new Date(Number(ts) * 1000);
   return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
 };
+
+function profileNameFor(contacts: WaContact[] | undefined, from: string): string | undefined {
+  if (!Array.isArray(contacts)) return undefined;
+  const c = contacts.find((x) => x?.wa_id === from) ?? contacts[0];
+  const n = c?.profile?.name;
+  return typeof n === 'string' && n.trim() !== '' ? n.trim() : undefined;
+}
 
 /** Per-item failures are isolated: a malformed message/status is skipped, siblings survive. */
 export function parseWhatsAppWebhook(body: unknown, defaultBrand: string): InboundEvent[] {
@@ -20,6 +27,7 @@ export function parseWhatsAppWebhook(body: unknown, defaultBrand: string): Inbou
           if (typeof m?.id !== 'string' || !m.id || typeof m.from !== 'string' || !m.from) continue;
           const isText = m.type === 'text';
           const mediaObj = isText ? undefined : (m[m.type] as WaMedia | undefined);
+          const profileName = profileNameFor(value?.contacts, m.from);
           events.push({
             kind: 'message',
             message: {
@@ -37,6 +45,7 @@ export function parseWhatsAppWebhook(body: unknown, defaultBrand: string): Inbou
                     filename: mediaObj?.filename,
                     caption: mediaObj?.caption,
                   },
+              ...(profileName ? { profileName } : {}),
               timestamp: iso(m.timestamp),
               raw: m,
             },

@@ -83,6 +83,7 @@ async function main(): Promise<void> {
   registerInboundPipeline(registry, pipelineDeps);
   registerOutboundPipeline(registry, {
     ...pipelineDeps,
+    agentEmail: config.GUIDED_BOOST_AGENT_EMAIL,
     whatsapp: new WhatsAppCloudProvider({
       phoneNumberId: config.META_WHATSAPP_PHONE_NUMBER_ID ?? '',
       accessToken: config.META_WHATSAPP_ACCESS_TOKEN ?? '',

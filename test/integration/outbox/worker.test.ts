@@ -72,6 +72,24 @@ describe('OutboxWorker', () => {
     expect(alert).toHaveBeenCalledTimes(1);
   });
 
+  it('dead-letters immediately and alerts when error.retryable === false', async () => {
+    const reg = new HandlerRegistry();
+    let calls = 0;
+    reg.register('relay_to_telegram', async () => {
+      calls++;
+      throw Object.assign(new Error('GB 400 https://secret.example/x'), { retryable: false });
+    });
+    const { worker, alert } = make(reg);
+    const { id } = await repo.enqueue({ type: 'relay_to_telegram', payload: {} });
+    await worker.runOnce(future(1000));
+    const job = await repo.getById(id);
+    expect(job!.state).toBe('dead');
+    expect(job!.attempts).toBe(1);
+    expect(calls).toBe(1);
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0]![0]).not.toContain('secret.example');
+  });
+
   it('dead-letters an unknown type without retry', async () => {
     const { worker, alert } = make(new HandlerRegistry());
     const { id } = await repo.enqueue({ type: 'gb_identify', payload: {} });

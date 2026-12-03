@@ -17,12 +17,14 @@ export function makeGbIdentify(deps: GbIdentifyDeps): OutboxHandler {
       brand: string;
       phone: string;
       text: string;
+      profileName?: string;
       media?: unknown;
     };
     const r = await deps.gb.identifyGuest({
       brand: p.brand,
       phone: p.phone,
-      text: p.text,
+      text: p.text === '' ? null : p.text,
+      ...(p.profileName ? { profile_name: p.profileName } : {}),
       idempotencyKey: `gbid:${p.messageId}`,
     });
     await deps.conversations.setGbRefs(p.conversationId, {

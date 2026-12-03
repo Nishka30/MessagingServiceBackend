@@ -15,6 +15,8 @@ export interface InboundMessage {
   brand: string;
   text?: string;
   media?: MediaRef;
+  /** WhatsApp profile name of the sender, when the provider supplies it (best-effort). */
+  profileName?: string;
   timestamp: string;
   raw: unknown;
 }

@@ -46,11 +46,11 @@ export class FakeGuidedBoostClient implements GuidedBoostClient {
     this.statusUpdates.push(req);
   }
 
-  async getAgentMessagingSettings(_req: { brand: string }): Promise<AgentSettings> {
+  async getAgentMessagingSettings(_req?: { brand?: string }): Promise<AgentSettings> {
     return { ...this.agentSettings };
   }
 
-  async getAgentActivity(_req: { brand: string; phone: string }): Promise<{ activeWithin45Min: boolean }> {
+  async getAgentActivity(_req?: { brand?: string; phone?: string }): Promise<{ activeWithin45Min: boolean }> {
     return { activeWithin45Min: this.agentActive };
   }
 

@@ -37,8 +37,8 @@ const H = 3_600_000;
 async function convo(lastInboundAgoMs: number | null): Promise<string> {
   const at = lastInboundAgoMs === null ? null : new Date(Date.now() - lastInboundAgoMs).toISOString();
   const r = await s.h.db.execute(
-    sql`insert into conversations (brand, wa_phone, person_key, last_inbound_at)
-        values ('Himalayan Wonders', '15550100', 'k1', ${at}::timestamptz) returning id`,
+    sql`insert into conversations (brand, wa_phone, person_key, last_inbound_at, gb_conversation_id)
+        values ('Himalayan Wonders', '15550100', 'k1', ${at}::timestamptz, 'gb-conv-1') returning id`,
   );
   return (r as unknown as { rows: { id: string }[] }).rows[0]!.id;
 }

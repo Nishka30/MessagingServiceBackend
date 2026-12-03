@@ -22,7 +22,13 @@ export interface WaStatus {
   errors?: unknown[];
 }
 
+export interface WaContact {
+  wa_id?: string;
+  profile?: { name?: string };
+}
+
 export interface WaValue {
+  contacts?: WaContact[];
   messages?: WaMessage[];
   statuses?: WaStatus[];
 }

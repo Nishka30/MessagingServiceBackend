@@ -13,7 +13,7 @@ export function createGuidedBoostClient(config: AppConfig): GuidedBoostClient {
     return new HttpGuidedBoostClient({
       baseUrl: config.GUIDED_BOOST_BASE_URL,
       apiKey: config.GUIDED_BOOST_API_KEY,
-      agentId: config.GUIDED_BOOST_AGENT_ID,
+      agentEmail: config.GUIDED_BOOST_AGENT_EMAIL,
     });
   }
   return new FakeGuidedBoostClient();
