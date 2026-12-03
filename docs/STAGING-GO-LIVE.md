@@ -51,6 +51,31 @@ the WhatsApp webhook route will not register.
 | `DEFAULT_BRAND` | defaults to `Himalayan Wonders` | config |
 | `OUTBOX_*` | worker tuning (sensible defaults) | config |
 
+**Reusing the CallScheduler / Guided Boost deployment config**
+
+| Variable | Role |
+|---|---|
+| `LEAD_API_BASE_URL` | optional fallback for `GUIDED_BOOST_BASE_URL` (`https://guided-boost.lovable.app`) |
+| `LEAD_API_KEY_MESSAGING` | optional fallback for `GUIDED_BOOST_API_KEY` (messaging scope) |
+
+Precedence: `GUIDED_BOOST_BASE_URL` ?? `LEAD_API_BASE_URL`; `GUIDED_BOOST_API_KEY` ?? `LEAD_API_KEY_MESSAGING`.
+Never use `LEAD_API_KEY_CALLER` (403s on messaging writes) nor `CRM_AGENT_EMAIL`/`CRM_AGENT_NAME`.
+
+**`DATABASE_URL` decision:** the Messaging Service requires its OWN PostgreSQL database
+(it runs its own Drizzle migrations and creates its own tables). Do NOT point it at the
+CRM/CallScheduler database: co-mingling the two services' schemas violates the
+independent-service boundary. The variable name may be shared across deployments; its
+value here must be a separate database.
+
+**Agent identity discovery:** `agent_email` is auto-discovered from `GET /api/messaging/agents`
+(override: `GUIDED_BOOST_AGENT_EMAIL`; omitted if neither is available). The Telegram chat id
+is auto-discovered at startup when `TELEGRAM_AGENT_CHAT_ID` is unset (http mode, best effort,
+never blocks boot), but remains locally configurable and authoritative: the agent-chat
+allowlist is a fail-closed security control that must function even if GB is unreachable
+(preserving relay decoupling), so it cannot depend on a live GB call per request. If
+discovery yields nothing the Telegram route stays fail-closed. Recommended: still set
+`TELEGRAM_AGENT_CHAT_ID` explicitly in production.
+
 > **Naming note:** an earlier spec draft listed `WHATSAPP_ACCESS_TOKEN`,
 > `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`. The code
 > uses the `META_…` names above (per "follow the existing configuration system"). If

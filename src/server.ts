@@ -14,6 +14,7 @@ import { OutboxWorker } from './outbox/worker.js';
 import { TelegramAlerter } from './alerting/telegram-alerter.js';
 import { TelegramProvider } from './providers/telegram/provider.js';
 import { WhatsAppCloudProvider } from './providers/whatsapp/provider.js';
+import { AgentIdentityResolver, resolveEffectiveChatId } from './guidedboost/agent-identity.js';
 import { createGuidedBoostClient } from './guidedboost/index.js';
 import { registerInboundPipeline, registerOutboundPipeline } from './outbox/handlers/index.js';
 
@@ -35,6 +36,15 @@ async function main(): Promise<void> {
         webhookSecret: config.TELEGRAM_WEBHOOK_SECRET ?? '',
       })
     : undefined;
+  const gb = createGuidedBoostClient(config);
+  const identity = new AgentIdentityResolver({ gb, brand: config.DEFAULT_BRAND, logger });
+  // Local TELEGRAM_AGENT_CHAT_ID is authoritative; discovery is best-effort and never fails boot.
+  const effectiveChatId = await resolveEffectiveChatId({
+    configured: config.TELEGRAM_AGENT_CHAT_ID,
+    gbMode: config.GUIDED_BOOST_MODE,
+    resolver: identity,
+    logger,
+  });
   const outboxRepo = new OutboxRepo(handle.db, config.OUTBOX_VISIBILITY_TIMEOUT_MS);
   const app = buildApp({
     logger,
@@ -55,7 +65,7 @@ async function main(): Promise<void> {
     telegramProvider: config.TELEGRAM_WEBHOOK_SECRET ? telegram : undefined,
     conversationsRepo: new ConversationsRepo(handle.db),
     telegramRelaysRepo: new TelegramRelaysRepo(handle.db),
-    agentChatId: config.TELEGRAM_AGENT_CHAT_ID,
+    agentChatId: effectiveChatId,
     checkReady: async () => {
       await handle.db.execute(sql`select 1`);
       return true;
@@ -70,13 +80,13 @@ async function main(): Promise<void> {
     throw new Error('telegram not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_AGENT_CHAT_ID)');
   };
   // An unset agent chat id must fail like "not configured", never send to an empty chat.
-  const agentChatId = config.TELEGRAM_AGENT_CHAT_ID;
+  const agentChatId = effectiveChatId;
   const telegramReady = telegram && agentChatId ? telegram : undefined;
   const pipelineDeps = {
     db: handle.db,
     outbox: outboxRepo,
     logger,
-    gb: createGuidedBoostClient(config),
+    gb,
     telegram: telegramReady ?? { send: notConfigured, editMessage: notConfigured },
     agentChatId: agentChatId ?? '',
   };
@@ -84,6 +94,7 @@ async function main(): Promise<void> {
   registerOutboundPipeline(registry, {
     ...pipelineDeps,
     agentEmail: config.GUIDED_BOOST_AGENT_EMAIL,
+    resolveAgentEmail: () => identity.getAgentEmail(),
     whatsapp: new WhatsAppCloudProvider({
       phoneNumberId: config.META_WHATSAPP_PHONE_NUMBER_ID ?? '',
       accessToken: config.META_WHATSAPP_ACCESS_TOKEN ?? '',
@@ -95,7 +106,7 @@ async function main(): Promise<void> {
   const worker = new OutboxWorker({
     repo: outboxRepo,
     registry,
-    alerter: new TelegramAlerter(telegram, config.TELEGRAM_AGENT_CHAT_ID, logger),
+    alerter: new TelegramAlerter(telegram, effectiveChatId, logger),
     logger,
     maxAttempts: config.OUTBOX_MAX_ATTEMPTS,
     backoffBaseMs: config.OUTBOX_BACKOFF_BASE_MS,

@@ -120,6 +120,15 @@ function messageBody(
   return body;
 }
 
+/** First enabled telegram agent; with several, prefer one serving HW / the given brand. */
+function pickTelegramAgent(list: GbAgent[], brand?: string): GbAgent | undefined {
+  const tg = list.filter((a) => isObj(a) && a.app === 'telegram' && a.enabled === true);
+  const wanted = new Set(['hw', ...(brand ? [brand.toLowerCase()] : [])]);
+  const serves = (a: GbAgent) =>
+    Array.isArray(a.brands) && a.brands.some((b) => typeof b === 'string' && wanted.has(b.toLowerCase()));
+  return tg.find(serves) ?? tg[0];
+}
+
 function makeWire(opts: HttpGuidedBoostOpts) {
   return {
     // POST /api/messaging/identify
@@ -171,11 +180,17 @@ function makeWire(opts: HttpGuidedBoostOpts) {
     },
 
     // GET /api/messaging/agents (no query params; read-only)
-    async agentSettings(): Promise<AgentSettings> {
+    async agentSettings(brand?: string): Promise<AgentSettings> {
       const raw = await call(opts, 'GET', '/api/messaging/agents');
       const list = isObj(raw) && Array.isArray(raw.agents) ? (raw.agents as GbAgent[]) : [];
-      const tg = list.find((a) => isObj(a) && a.app === 'telegram' && a.enabled === true && str(a.chat_id));
-      return { agents: list, ...(tg ? { telegramChatId: tg.chat_id } : {}) };
+      const tg = pickTelegramAgent(list, brand);
+      const email = tg ? str(tg.agent_email) : undefined;
+      const chat = tg ? str(tg.chat_id) : undefined;
+      return {
+        agents: list,
+        ...(email ? { telegramAgentEmail: email } : {}),
+        ...(chat ? { telegramChatId: chat } : {}),
+      };
     },
 
     // GET /api/messaging/activity (no query params)
@@ -201,7 +216,7 @@ export class HttpGuidedBoostClient implements GuidedBoostClient {
   recordInboundMessage(req: RecordInboundRequest): Promise<RecordResult> { return this.wire.recordInbound(req); }
   recordOutboundMessage(req: RecordOutboundRequest): Promise<RecordResult> { return this.wire.recordOutbound(req); }
   updateMessageStatus(req: StatusUpdateRequest): Promise<void> { return this.wire.updateStatus(req); }
-  getAgentMessagingSettings(_req?: { brand?: string }): Promise<AgentSettings> { return this.wire.agentSettings(); }
+  getAgentMessagingSettings(req?: { brand?: string }): Promise<AgentSettings> { return this.wire.agentSettings(req?.brand); }
   getAgentActivity(_req?: { brand?: string; phone?: string }): Promise<{ activeWithin45Min: boolean }> {
     return this.wire.agentActivity();
   }

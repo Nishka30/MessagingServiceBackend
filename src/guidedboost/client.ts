@@ -70,6 +70,8 @@ export interface GbAgent {
 
 export interface AgentSettings {
   agents?: GbAgent[];
+  /** agent_email of the chosen Phase-1 telegram agent (enabled, app=telegram). */
+  telegramAgentEmail?: string;
   telegramChatId?: string;
   [k: string]: unknown;
 }

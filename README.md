@@ -93,10 +93,23 @@ Config is validated with zod at boot; empty values count as unset. See `.env.exa
 | Guided Boost | `GUIDED_BOOST_MODE` | fake | `fake` or `http` |
 | | `GUIDED_BOOST_BASE_URL` | | needed for `http` |
 | | `GUIDED_BOOST_API_KEY` | | needed for `http` |
+| | `LEAD_API_BASE_URL` | | optional fallback for `GUIDED_BOOST_BASE_URL` (GB host the deployment already provides) |
+| | `LEAD_API_KEY_MESSAGING` | | optional fallback for `GUIDED_BOOST_API_KEY` (messaging-scoped key only; the caller key `LEAD_API_KEY_CALLER` is never used) |
+| | `GUIDED_BOOST_AGENT_EMAIL` | | optional override; otherwise auto-discovered (see below) |
 | Outbox | `OUTBOX_MAX_ATTEMPTS` | 8 | |
 | | `OUTBOX_BACKOFF_BASE_MS` | 1000 | |
 | | `OUTBOX_POLL_INTERVAL_MS` | 1000 | |
 | | `OUTBOX_VISIBILITY_TIMEOUT_MS` | 120000 | in-progress jobs older than this are reclaimed |
+
+### Reusing CallScheduler / Guided Boost deployment config
+
+- Effective GB base URL = `GUIDED_BOOST_BASE_URL` ?? `LEAD_API_BASE_URL`; effective key = `GUIDED_BOOST_API_KEY` ?? `LEAD_API_KEY_MESSAGING`. http mode fails fast if either is missing. There is no fallback to any caller key (`LEAD_API_KEY_CALLER` 403s on messaging writes). Do not reuse `CRM_AGENT_EMAIL`, `CRM_AGENT_NAME` or `LEAD_API_KEY_CALLER`.
+- **`DATABASE_URL`**: the Messaging Service needs its OWN PostgreSQL database. It runs its own Drizzle migrations that create its own tables. Do NOT point it at the CRM/CallScheduler database: co-mingling the two services' schemas would break the independent-service boundary. The variable name may be shared across deployments, but its value for this service must be a separate database.
+
+### Agent identity discovery
+
+- **`agent_email`** (outbound records) is auto-discovered from `GET /api/messaging/agents` (the enabled `telegram` agent; if several, one serving HW / `DEFAULT_BRAND` is preferred). Resolution order: `GUIDED_BOOST_AGENT_EMAIL` override, then discovery, then the field is omitted. Nothing is invented; a failed lookup never fails the record.
+- **Telegram chat id**: `TELEGRAM_AGENT_CHAT_ID` stays authoritative for both the relay target and the agent-chat allowlist. When it is unset and GB is in `http` mode, the chat id is discovered best-effort once at startup (bounded timeout, never blocks or fails boot). If nothing is found the Telegram route stays fail-closed (allowlist admits no one; relay sends alert/retry). It remains locally configurable because the allowlist is a fail-closed security control that must work even when GB is unreachable (preserving the relay-decoupling guarantee), so it must not hard-depend on a live GB call per request.
 
 ## Webhook setup
 

@@ -30,6 +30,13 @@ describe('loadConfig', () => {
     expect(cfg.TELEGRAM_BOT_TOKEN).toBeUndefined();
   });
 
+  it('accepts the optional LEAD_API_BASE_URL / LEAD_API_KEY_MESSAGING fallbacks', () => {
+    const cfg = loadConfig({ DATABASE_URL: 'x', LEAD_API_BASE_URL: 'https://gb.test', LEAD_API_KEY_MESSAGING: 'k' });
+    expect(cfg.LEAD_API_BASE_URL).toBe('https://gb.test');
+    expect(cfg.LEAD_API_KEY_MESSAGING).toBe('k');
+    expect(loadConfig({ DATABASE_URL: 'x' }).LEAD_API_KEY_MESSAGING).toBeUndefined();
+  });
+
   it('rejects an invalid PORT and an invalid LOG_LEVEL', () => {
     expect(() => loadConfig({ DATABASE_URL: 'x', PORT: 'abc' })).toThrow(/PORT/);
     expect(() => loadConfig({ DATABASE_URL: 'x', LOG_LEVEL: 'loud' })).toThrow(/LOG_LEVEL/);

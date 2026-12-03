@@ -7,8 +7,10 @@ export interface GbRecordOutboundDeps {
   conversations: ConversationsRepo;
   messages: MessagesRepo;
   gb: GuidedBoostClient;
-  /** Configured Phase-1 agent email (sent as agent_email; omitted when unset). */
+  /** Explicit override (GUIDED_BOOST_AGENT_EMAIL); wins over discovery. */
   agentEmail?: string;
+  /** Lazy discovery from GB (AgentIdentityResolver.getAgentEmail); must not throw. */
+  resolveAgentEmail?: () => Promise<string | undefined>;
 }
 
 export function makeGbRecordOutbound(deps: GbRecordOutboundDeps): OutboxHandler {
@@ -26,6 +28,10 @@ export function makeGbRecordOutbound(deps: GbRecordOutboundDeps): OutboxHandler 
     const convo = await deps.conversations.getById(msg.conversationId);
     // Identify hasn't resolved the GB conversation yet: throw so the outbox retries.
     if (!convo?.gbConversationId) throw new Error('gb_record_outbound: gb conversation not resolved yet');
+    let agentEmail = deps.agentEmail;
+    if (!agentEmail && deps.resolveAgentEmail) {
+      try { agentEmail = await deps.resolveAgentEmail(); } catch { agentEmail = undefined; }
+    }
     const r = await deps.gb.recordOutboundMessage({
       conversationId: convo.gbConversationId,
       leadId: convo.latestGbLeadId ?? undefined,
@@ -34,7 +40,7 @@ export function makeGbRecordOutbound(deps: GbRecordOutboundDeps): OutboxHandler 
       text: p.text,
       sentAt: new Date().toISOString(),
       status: p.status,
-      agentEmail: deps.agentEmail,
+      agentEmail,
       idempotencyKey: `gbrec-out:${p.outboundKey}`,
     });
     await deps.messages.setGbMessageId(p.messageId, r.gbMessageId);

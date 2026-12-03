@@ -142,6 +142,23 @@ describe('agents / activity', () => {
     expect(r.telegramChatId).toBe('42');
     scope.done();
   });
+  it('agents: maps enabled telegram agent email + chat id; skips disabled and non-telegram', async () => {
+    const agents = [
+      { agent_email: 'off@x', name: null, brands: ['HW'], app: 'telegram', chat_id: '1', enabled: false },
+      { agent_email: 'wa@x', name: null, brands: ['HW'], app: 'whatsapp', chat_id: '2', enabled: true },
+      { agent_email: 'other@x', name: null, brands: ['XX'], app: 'telegram', chat_id: '3', enabled: true },
+      { agent_email: 'hw@x', name: 'D', brands: ['HW'], app: 'telegram', chat_id: '4', enabled: true },
+    ];
+    gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents });
+    const r = await mk().getAgentMessagingSettings({ brand: 'Himalayan Wonders' });
+    expect(r.telegramAgentEmail).toBe('hw@x');
+    expect(r.telegramChatId).toBe('4');
+  });
+  it('agents: only disabled/non-telegram -> no identity, no throw', async () => {
+    const agents = [{ agent_email: 'o@x', name: null, brands: [], app: 'telegram', chat_id: '1', enabled: false }];
+    gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents });
+    expect(await mk().getAgentMessagingSettings()).toEqual({ agents });
+  });
   it('agents: empty list does not throw', async () => {
     gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents: [] });
     expect(await mk().getAgentMessagingSettings()).toEqual({ agents: [] });

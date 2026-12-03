@@ -44,6 +44,7 @@ export function registerOutboundPipeline(
     whatsapp: WaSender;
     logger?: Logger;
     agentEmail?: string;
+    resolveAgentEmail?: () => Promise<string | undefined>;
   },
 ): void {
   const conversations = new ConversationsRepo(d.db);
@@ -60,7 +61,7 @@ export function registerOutboundPipeline(
       agentChatId: d.agentChatId,
     }),
   );
-  registry.register('gb_record_outbound', makeGbRecordOutbound({ conversations, messages, gb: d.gb, agentEmail: d.agentEmail }));
+  registry.register('gb_record_outbound', makeGbRecordOutbound({ conversations, messages, gb: d.gb, agentEmail: d.agentEmail, resolveAgentEmail: d.resolveAgentEmail }));
   registry.register('handle_whatsapp_status', makeHandleWhatsappStatus({ messages, outbox: d.outbox, logger: d.logger }));
   registry.register('gb_update_status', makeGbUpdateStatus({ gb: d.gb }));
 }

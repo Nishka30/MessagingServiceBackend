@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createGuidedBoostClient } from '../../../src/guidedboost/index.js';
+import { createGuidedBoostClient, resolveGuidedBoostCredentials } from '../../../src/guidedboost/index.js';
 import { FakeGuidedBoostClient } from '../../../src/guidedboost/fake-client.js';
 import { HttpGuidedBoostClient } from '../../../src/guidedboost/http-client.js';
 import type { AppConfig } from '../../../src/config/env.js';
@@ -18,5 +18,23 @@ describe('createGuidedBoostClient', () => {
     expect(() => createGuidedBoostClient(cfg({ GUIDED_BOOST_MODE: 'http' }))).toThrow(/GUIDED_BOOST_BASE_URL/);
     expect(() => createGuidedBoostClient(cfg({ GUIDED_BOOST_MODE: 'http', GUIDED_BOOST_BASE_URL: 'http://x' }))).toThrow(/API_KEY/);
     expect(() => createGuidedBoostClient(cfg({ GUIDED_BOOST_MODE: 'http', GUIDED_BOOST_API_KEY: 'k' }))).toThrow(/BASE_URL/);
+  });
+  it('falls back to LEAD_API_BASE_URL / LEAD_API_KEY_MESSAGING when GUIDED_BOOST_* unset', () => {
+    const c = createGuidedBoostClient(cfg({ GUIDED_BOOST_MODE: 'http', LEAD_API_BASE_URL: 'http://lead', LEAD_API_KEY_MESSAGING: 'mk' }));
+    expect(c).toBeInstanceOf(HttpGuidedBoostClient);
+    expect((c as HttpGuidedBoostClient).opts).toMatchObject({ baseUrl: 'http://lead', apiKey: 'mk' });
+  });
+  it('GUIDED_BOOST_* take precedence over the LEAD_API_* fallbacks', () => {
+    expect(resolveGuidedBoostCredentials({
+      GUIDED_BOOST_BASE_URL: 'a', GUIDED_BOOST_API_KEY: 'b', LEAD_API_BASE_URL: 'c', LEAD_API_KEY_MESSAGING: 'd',
+    })).toEqual({ baseUrl: 'a', apiKey: 'b' });
+  });
+  it('never uses a caller key: only the messaging key is a fallback', () => {
+    const callerOnly = { GUIDED_BOOST_MODE: 'http', LEAD_API_BASE_URL: 'http://lead', LEAD_API_KEY_CALLER: 'caller' } as unknown as AppConfig;
+    expect(() => createGuidedBoostClient(callerOnly)).toThrow(/API key/);
+  });
+  it('fails fast when neither name provides the base url or key', () => {
+    expect(() => createGuidedBoostClient(cfg({ GUIDED_BOOST_MODE: 'http', LEAD_API_KEY_MESSAGING: 'mk' }))).toThrow(/LEAD_API_BASE_URL/);
+    expect(() => createGuidedBoostClient(cfg({ GUIDED_BOOST_MODE: 'http', LEAD_API_BASE_URL: 'http://l' }))).toThrow(/LEAD_API_KEY_MESSAGING/);
   });
 });

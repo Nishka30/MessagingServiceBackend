@@ -25,6 +25,9 @@ export const envSchema = z.object({
   GUIDED_BOOST_BASE_URL: optionalStr,
   GUIDED_BOOST_API_KEY: optionalStr,
   GUIDED_BOOST_AGENT_EMAIL: optionalStr,
+  // Deployment-provided fallbacks (shared CallScheduler/GB host + the messaging-scoped key only).
+  LEAD_API_BASE_URL: optionalStr,
+  LEAD_API_KEY_MESSAGING: optionalStr,
 
   DEFAULT_BRAND: z.string().min(1).default('Himalayan Wonders'),
 
