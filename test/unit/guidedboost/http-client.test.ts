@@ -4,7 +4,7 @@ import { HttpGuidedBoostClient, GuidedBoostHttpError } from '../../../src/guided
 
 const BASE = 'https://gb.example.test';
 const KEY = 'test-key';
-const hdrs = { reqheaders: { 'x-lead-api-key': KEY, accept: 'application/json' } };
+const hdrs = { reqheaders: { 'x-lead-api-key': KEY, accept: 'application/json' }, badheaders: ['x-agent-email'] };
 const mk = (agentEmail?: string) => new HttpGuidedBoostClient({ baseUrl: `${BASE}/`, apiKey: KEY, agentEmail });
 const gb = () => nock(BASE, hdrs);
 const LEAD = '11111111-2222-3333-4444-555555555555';

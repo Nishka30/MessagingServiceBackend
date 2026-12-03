@@ -39,7 +39,7 @@ the WhatsApp webhook route will not register.
 | `GUIDED_BOOST_MODE` | `fake` or `http` — set `http` for real GB | config |
 | `GUIDED_BOOST_BASE_URL` | GB host root; adapter appends `/api/messaging/…` | **David** |
 | `GUIDED_BOOST_API_KEY` | sent as `X-Lead-API-Key` | **David** (secret) |
-| `GUIDED_BOOST_AGENT_ID` | agent identifier on outbound records | **David** (confirm format) |
+| `GUIDED_BOOST_AGENT_EMAIL` | David's Phase-1 agent email, sent as `agent_email` on outbound records (from `GET /api/messaging/agents` or David) | **David** |
 | `META_WHATSAPP_ACCESS_TOKEN` | Graph API bearer token | Meta (secret) |
 | `META_WHATSAPP_PHONE_NUMBER_ID` | WhatsApp phone number id | Meta |
 | `META_APP_SECRET` | HMAC signing secret for webhook verification | Meta (secret) |
@@ -105,7 +105,7 @@ calls `GET /webhooks/whatsapp` to verify; inbound `POST`s are HMAC-verified agai
 `META_APP_SECRET`.
 
 **Verify Guided Boost connectivity (real):** there is no guessed health path — do NOT
-probe invented endpoints. Once David confirms the contract (§7) + base URL + key and
+probe invented endpoints. Once the base URL, scoped key and `GUIDED_BOOST_AGENT_EMAIL` (§7) are set and
 `GUIDED_BOOST_MODE=http`, the real connectivity test is **one controlled `identify`**
 observed end-to-end via a staging inbound message (§8 step 2–3).
 
@@ -115,11 +115,9 @@ observed end-to-end via a staging inbound message (§8 step 2–3).
 
 1. **A reachable staging host** (public HTTPS) running the service + a real Postgres.
    Meta/Telegram push webhooks to it; a sandbox cannot receive them.
-2. **Guided Boost wire-contract confirmation** — the adapter currently uses an
-   **assumed** wire format (clearly marked in `src/guidedboost/http-client.ts`). Before
-   any live GB call, David must confirm the items in §7. Do **not** guess these for
-   production.
-3. **`GUIDED_BOOST_BASE_URL` + `GUIDED_BOOST_API_KEY`** (not yet provided).
+2. **Guided Boost wire contract** — verified: the adapter is implemented against David's
+   actual `/api/messaging/*` schemas. Nothing to confirm; only the inputs in item 3 are needed.
+3. **`GUIDED_BOOST_BASE_URL`, a scoped `GUIDED_BOOST_API_KEY` and `GUIDED_BOOST_AGENT_EMAIL`** (not yet provided).
 4. **`TELEGRAM_AGENT_CHAT_ID`** — David's numeric chat id (obtain per §5).
 5. **Rotated credentials** (per §1).
 
@@ -136,7 +134,7 @@ cannot complete a real GB round-trip.
    executed in the build sandbox — the first `docker compose up --build` is its first
    real run; validate it here.)*
 3. Set all §2 env vars in the deployment secret store. Set `GUIDED_BOOST_MODE=http`
-   only once §7 is confirmed; otherwise keep `fake` to validate the non-GB path first.
+   only once the §7 inputs are in hand; otherwise keep `fake` to validate the non-GB path first.
 4. Confirm liveness/readiness:
    - `GET /health` → 200 (liveness)
    - `GET /ready` → 200 (DB reachable, migrations applied); 503 if DB down.
@@ -168,28 +166,24 @@ cannot complete a real GB round-trip.
 
 ---
 
-## 7. Guided Boost contract — confirm before `GUIDED_BOOST_MODE=http` (§16 items)
+## 7. Guided Boost contract — verified; inputs needed before `GUIDED_BOOST_MODE=http`
 
-The adapter is isolated in `src/guidedboost/http-client.ts`; every item below is an
-**assumption to confirm**, and any correction stays in that one file:
+The adapter (`src/guidedboost/http-client.ts`) is implemented against David's actual
+schemas, base `/api/messaging/`, header `X-Lead-API-Key` on every call:
+`POST identify`, `POST messages` (inbound and outbound), `POST message-status`,
+`GET agents`, `GET activity`. The mapping is verified; what is still needed to go live:
 
-1. **Exact endpoint paths** (assumed `/api/messaging/{identify,messages,status,agent-settings,activity}`).
-2. **Exact HTTP methods** (assumed POST for writes, GET for reads).
-3. **Exact request field names** (identify: `{brand,phone,text}`; messages:
-   `{direction,brand,phone,conversationId,messageId,text,media,status,failureReason,agent}`;
-   status: `{messageId,status,gbMessageId}`).
-4. **Exact response field names** (identify: `conversationId`, `person.{id,firstName}`,
-   `lead.{id,owner}`, `trip`, `agentActiveWithin45Min`; record: `{messageId}`;
-   activity: `{agentActiveWithin45Min}`).
-5. **Outbound `agent` value format** — what identifier GB expects (id / email / username)
-   and the field name. The service injects `GUIDED_BOOST_AGENT_ID`.
-6. **Dedup/idempotency for outbound records with no Meta message id** (window-expired /
-   blocked sends have no Meta id → no GB-side dedup key). Confirm whether GB dedups
-   these another way or accepts a client idempotency key — if the latter, the service
-   already generates `gbrec-out:<key>` and sending it is a one-line adapter change.
+1. **Base URL** (`GUIDED_BOOST_BASE_URL`).
+2. **Scoped `X-Lead-API-Key`** (`GUIDED_BOOST_API_KEY`; read + write messaging scopes).
+3. **`GUIDED_BOOST_AGENT_EMAIL`** — David's Phase-1 agent email. Not invented: obtain it
+   from `GET /api/messaging/agents` (which also returns his Telegram `chat_id`, useful
+   for `TELEGRAM_AGENT_CHAT_ID`) or from David directly. If unset, `agent_email` is omitted
+   from outbound records.
 
-Verify each against the live contract (one controlled call per operation) before real
-customer traffic.
+Behavior notes: GB stores each message once per `provider_message_id` (a duplicate returns
+`created:false`, treated as success); a `message-status` 404 means the message is not
+recorded yet and is retried; 400/401/403 dead-letter immediately with an alert.
+Still worth one controlled call per operation (§8) before real customer traffic.
 
 ---
 
@@ -228,9 +222,9 @@ customer traffic.
 ## 10. Production-readiness classification (honest)
 
 - **Code:** ready for staging. All Phase-1 behavior is implemented and unit/integration/
-  e2e-tested against fakes; GB is behind a confirmed-pending adapter.
-- **Live E2E:** **blocked** until a reachable staging host is deployed, the GB wire
-  contract + base URL + key are confirmed, `TELEGRAM_AGENT_CHAT_ID` is obtained, and
+  e2e-tested against fakes; the GB adapter matches David's verified contract.
+- **Live E2E:** **blocked** until a reachable staging host is deployed, the GB base URL, scoped key and
+  agent email are provided, `TELEGRAM_AGENT_CHAT_ID` is obtained, and
   credentials are rotated.
 - **Production:** not until the §8 staging sequence has actually passed on real
   providers. Do not claim production readiness before that.

@@ -110,19 +110,12 @@ Both endpoints must be reachable over public HTTPS (use a tunnel for local testi
 
 All GB access is behind the `GuidedBoostClient` interface (`src/guidedboost/client.ts`). A working `FakeGuidedBoostClient` is what runs today (`GUIDED_BOOST_MODE=fake`), and all tests use it.
 
-The HTTP adapter lives entirely in `src/guidedboost/http-client.ts` (paths, JSON keys and mapping are ASSUMED and marked "confirm against GB contract"). To go live set `GUIDED_BOOST_MODE=http`, `GUIDED_BOOST_BASE_URL`, `GUIDED_BOOST_API_KEY` (and optionally `GUIDED_BOOST_AGENT_ID`). Http mode fails fast at startup if the URL or key is missing.
+The HTTP adapter lives entirely in `src/guidedboost/http-client.ts`. The wire format is verified: it is implemented against Guided Boost's actual `/api/messaging/*` schemas (`identify`, `messages`, `message-status`, `agents`, `activity`), authenticated with the `X-Lead-API-Key` header. To go live set `GUIDED_BOOST_MODE=http`, `GUIDED_BOOST_BASE_URL`, `GUIDED_BOOST_API_KEY` (a scoped key) and `GUIDED_BOOST_AGENT_EMAIL`. Http mode fails fast at startup if the URL or key is missing.
 
-**What David must supply** (the adapter is wired using an ASSUMED wire format - paths, methods and JSON keys - that must be confirmed against the live GB contract; the single place to adjust is `src/guidedboost/http-client.ts`. Open questions):
+**What is still needed to go live** (inputs, not code):
 
-1. The HTTP contract (endpoints, methods, auth scheme, request and response schemas) for each of:
-   - identify (resolve/create a person from a WhatsApp number)
-   - record inbound message
-   - record outbound message
-   - update message status (sent/delivered/read/failed)
-   - get agent messaging settings
-2. Does identify return a conversation id keyed by person + brand? If so, which field.
-3. Does agent messaging settings return the Telegram agent chat id, or does it stay env-configured (`TELEGRAM_AGENT_CHAT_ID`)?
-4. The idempotency key: which header or body field, and its expected format, so retries from the outbox do not create duplicate records.
+1. The GB base URL and a scoped `X-Lead-API-Key`.
+2. `GUIDED_BOOST_AGENT_EMAIL`: David's Phase-1 agent email, sent as `agent_email` on outbound records. It is not invented; get it from `GET /api/messaging/agents` (which also returns his Telegram `chat_id`) or from David directly. If unset, `agent_email` is omitted.
 
 ## Known Phase 1 limitations
 
