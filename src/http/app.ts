@@ -1,0 +1,59 @@
+import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
+import { newCorrelationId } from '../logging/request-context.js';
+import { healthRoutes } from './health.js';
+import { whatsappWebhookRoutes } from './webhooks/whatsapp.js';
+import { telegramWebhookRoutes } from './webhooks/telegram.js';
+import type { ConversationsRepo } from '../db/conversations.repo.js';
+import type { TelegramRelaysRepo } from '../db/telegram-relays.repo.js';
+import type { TelegramProvider } from '../providers/telegram/provider.js';
+import type { Db } from '../db/client.js';
+import type { InboundEventsRepo } from '../db/inbound-events.repo.js';
+import type { OutboxRepo } from '../outbox/repo.js';
+import type { WhatsAppCloudProvider } from '../providers/whatsapp/provider.js';
+
+export interface AppDeps {
+  logger: FastifyBaseLogger;
+  checkReady?: () => Promise<boolean>;
+  readyTimeoutMs?: number;
+  whatsappProvider?: WhatsAppCloudProvider;
+  db?: Db;
+  inboundEventsRepo?: InboundEventsRepo;
+  outboxRepo?: OutboxRepo;
+  telegramProvider?: TelegramProvider;
+  conversationsRepo?: ConversationsRepo;
+  telegramRelaysRepo?: TelegramRelaysRepo;
+  agentChatId?: string;
+}
+
+export function buildApp(deps: AppDeps): FastifyInstance {
+  const app = Fastify({
+    loggerInstance: deps.logger,
+    genReqId: (req) => newCorrelationId(req.headers['x-correlation-id']),
+  });
+  app.addHook('onSend', async (req, reply) => {
+    reply.header('x-correlation-id', req.id);
+  });
+  app.register(healthRoutes({ checkReady: deps.checkReady, readyTimeoutMs: deps.readyTimeoutMs }));
+  if (deps.whatsappProvider && deps.db && deps.inboundEventsRepo && deps.outboxRepo) {
+    app.register(
+      whatsappWebhookRoutes({
+        db: deps.db,
+        provider: deps.whatsappProvider,
+        inboundEventsRepo: deps.inboundEventsRepo,
+        outboxRepo: deps.outboxRepo,
+      }),
+    );
+  }
+  if (deps.telegramProvider && deps.conversationsRepo && deps.telegramRelaysRepo && deps.outboxRepo) {
+    app.register(
+      telegramWebhookRoutes({
+        provider: deps.telegramProvider,
+        conversationsRepo: deps.conversationsRepo,
+        relaysRepo: deps.telegramRelaysRepo,
+        outboxRepo: deps.outboxRepo,
+        agentChatId: deps.agentChatId,
+      }),
+    );
+  }
+  return app;
+}

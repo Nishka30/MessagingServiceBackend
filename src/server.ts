@@ -1,0 +1,129 @@
+import { sql } from 'drizzle-orm';
+import { loadConfig, type AppConfig } from './config/env.js';
+import { createLogger } from './logging/logger.js';
+import { buildApp } from './http/app.js';
+import { getDb } from './db/client.js';
+import { runMigrations } from './db/migrate.js';
+import { ConversationsRepo } from './db/conversations.repo.js';
+import { TelegramRelaysRepo } from './db/telegram-relays.repo.js';
+import { InboundEventsRepo } from './db/inbound-events.repo.js';
+import { createShutdown } from './lifecycle/shutdown.js';
+import { OutboxRepo } from './outbox/repo.js';
+import { HandlerRegistry } from './outbox/registry.js';
+import { OutboxWorker } from './outbox/worker.js';
+import { TelegramAlerter } from './alerting/telegram-alerter.js';
+import { TelegramProvider } from './providers/telegram/provider.js';
+import { WhatsAppCloudProvider } from './providers/whatsapp/provider.js';
+import { AgentIdentityResolver, resolveEffectiveChatId } from './guidedboost/agent-identity.js';
+import { createGuidedBoostClient } from './guidedboost/index.js';
+import { registerInboundPipeline, registerOutboundPipeline } from './outbox/handlers/index.js';
+
+async function main(): Promise<void> {
+  let config: AppConfig;
+  try {
+    config = loadConfig(process.env);
+  } catch (err) {
+    // Config is invalid, so the validated LOG_LEVEL is unavailable; log at default level.
+    createLogger('info').fatal((err as Error).message);
+    process.exit(1);
+  }
+  const logger = createLogger(config.LOG_LEVEL);
+  const handle = await getDb(config);
+  await runMigrations(handle);
+  const telegram = config.TELEGRAM_BOT_TOKEN
+    ? new TelegramProvider({
+        botToken: config.TELEGRAM_BOT_TOKEN,
+        webhookSecret: config.TELEGRAM_WEBHOOK_SECRET ?? '',
+      })
+    : undefined;
+  const gb = createGuidedBoostClient(config);
+  const identity = new AgentIdentityResolver({ gb, brand: config.DEFAULT_BRAND, logger });
+  // Local TELEGRAM_AGENT_CHAT_ID is authoritative; discovery is best-effort and never fails boot.
+  const effectiveChatId = await resolveEffectiveChatId({
+    configured: config.TELEGRAM_AGENT_CHAT_ID,
+    gbMode: config.GUIDED_BOOST_MODE,
+    resolver: identity,
+    logger,
+  });
+  const outboxRepo = new OutboxRepo(handle.db, config.OUTBOX_VISIBILITY_TIMEOUT_MS);
+  const app = buildApp({
+    logger,
+    // Only expose the webhook when an app secret is configured (never verify against an empty secret).
+    whatsappProvider: config.META_APP_SECRET
+      ? new WhatsAppCloudProvider({
+          phoneNumberId: config.META_WHATSAPP_PHONE_NUMBER_ID ?? '',
+          accessToken: config.META_WHATSAPP_ACCESS_TOKEN ?? '',
+          appSecret: config.META_APP_SECRET,
+          verifyToken: config.META_WEBHOOK_VERIFY_TOKEN ?? '',
+          defaultBrand: config.DEFAULT_BRAND,
+        })
+      : undefined,
+    db: handle.db,
+    inboundEventsRepo: new InboundEventsRepo(handle.db),
+    outboxRepo,
+    // Only expose the webhook when the secret is configured (verifySecret rejects an empty one anyway).
+    telegramProvider: config.TELEGRAM_WEBHOOK_SECRET ? telegram : undefined,
+    conversationsRepo: new ConversationsRepo(handle.db),
+    telegramRelaysRepo: new TelegramRelaysRepo(handle.db),
+    agentChatId: effectiveChatId,
+    checkReady: async () => {
+      await handle.db.execute(sql`select 1`);
+      return true;
+    },
+  });
+  if (!config.META_APP_SECRET) {
+    app.log.warn('META_APP_SECRET not set: /webhooks/whatsapp is NOT registered');
+  }
+  // Unknown types dead-letter, so every live job type needs a handler registered here.
+  const registry = new HandlerRegistry();
+  const notConfigured = async (): Promise<never> => {
+    throw new Error('telegram not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_AGENT_CHAT_ID)');
+  };
+  // An unset agent chat id must fail like "not configured", never send to an empty chat.
+  const agentChatId = effectiveChatId;
+  const telegramReady = telegram && agentChatId ? telegram : undefined;
+  const pipelineDeps = {
+    db: handle.db,
+    outbox: outboxRepo,
+    logger,
+    gb,
+    telegram: telegramReady ?? { send: notConfigured, editMessage: notConfigured },
+    agentChatId: agentChatId ?? '',
+  };
+  registerInboundPipeline(registry, pipelineDeps);
+  registerOutboundPipeline(registry, {
+    ...pipelineDeps,
+    agentEmail: config.GUIDED_BOOST_AGENT_EMAIL,
+    resolveAgentEmail: () => identity.getAgentEmail(),
+    whatsapp: new WhatsAppCloudProvider({
+      phoneNumberId: config.META_WHATSAPP_PHONE_NUMBER_ID ?? '',
+      accessToken: config.META_WHATSAPP_ACCESS_TOKEN ?? '',
+      appSecret: config.META_APP_SECRET ?? '',
+      verifyToken: config.META_WEBHOOK_VERIFY_TOKEN ?? '',
+      defaultBrand: config.DEFAULT_BRAND,
+    }),
+  });
+  const worker = new OutboxWorker({
+    repo: outboxRepo,
+    registry,
+    alerter: new TelegramAlerter(telegram, effectiveChatId, logger),
+    logger,
+    maxAttempts: config.OUTBOX_MAX_ATTEMPTS,
+    backoffBaseMs: config.OUTBOX_BACKOFF_BASE_MS,
+    pollIntervalMs: config.OUTBOX_POLL_INTERVAL_MS,
+  });
+  worker.start();
+  // Single deterministic sequence: stop HTTP, drain the worker, close the DB.
+  const shutdown = createShutdown({ app, worker, db: handle, logger });
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(sig, () => {
+      void shutdown().then(() => process.exit(0));
+    });
+  }
+  await app.listen({ port: config.PORT, host: '0.0.0.0' });
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,0 +1,200 @@
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { setup, CHAT } from './helpers.js';
+import { OutboxRepo } from '../../../src/outbox/repo.js';
+import { registerOutboundPipeline } from '../../../src/outbox/handlers/index.js';
+
+let s: Awaited<ReturnType<typeof setup>>;
+const waSends: { to: string; text: string }[] = [];
+let waFail: (() => Error) | null = null;
+beforeAll(async () => {
+  s = await setup();
+  registerOutboundPipeline(s.registry, {
+    db: s.h.db,
+    outbox: s.outbox,
+    gb: s.gb,
+    telegram: s.telegram,
+    agentChatId: CHAT,
+    whatsapp: {
+      send: async (m) => {
+        if (waFail) throw waFail();
+        waSends.push(m);
+        return { providerMessageId: `wamid.out.${waSends.length}` };
+      },
+    },
+  });
+});
+beforeEach(async () => {
+  await s.reset();
+  waSends.length = 0;
+  waFail = null;
+});
+afterAll(async () => {
+  await s.h.close();
+});
+
+const H = 3_600_000;
+async function convo(lastInboundAgoMs: number | null): Promise<string> {
+  const at = lastInboundAgoMs === null ? null : new Date(Date.now() - lastInboundAgoMs).toISOString();
+  const r = await s.h.db.execute(
+    sql`insert into conversations (brand, wa_phone, person_key, last_inbound_at, gb_conversation_id)
+        values ('Himalayan Wonders', '15550100', 'k1', ${at}::timestamptz, 'gb-conv-1') returning id`,
+  );
+  return (r as unknown as { rows: { id: string }[] }).rows[0]!.id;
+}
+const send = (conversationId: string, key = 'wasend:tg:1:1') =>
+  s.outbox.enqueue({
+    type: 'wa_send_outbound',
+    payload: { conversationId, text: 'Hi guest' },
+    idempotencyKey: key,
+  });
+
+describe('wa_send_outbound', () => {
+  it('valid window: sends once, marks sent, enqueues gb record; re-run is idempotent', async () => {
+    const id = await convo(1 * H);
+    await send(id);
+    await s.drain(4);
+    expect(waSends).toEqual([{ to: '15550100', text: 'Hi guest' }]);
+    const rows = await s.q("select * from messages where direction = 'outbound'");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe('sent');
+    expect(rows[0]!.provider_message_id).toBe('wamid.out.1');
+    expect(rows[0]!.gb_message_id).toMatch(/^gb-msg-/);
+    expect(await s.q("select * from outbox where type = 'gb_record_outbound'")).toHaveLength(1);
+
+    // re-run the same job: no second send, no second row
+    await s.h.db.execute(sql`update outbox set state = 'pending' where type = 'wa_send_outbound'`);
+    await s.drain(2);
+    expect(waSends).toHaveLength(1);
+    expect(await s.q("select * from messages where direction = 'outbound'")).toHaveLength(1);
+  });
+
+  it('expired window: no Meta call, failed row, gb record, exact agent notice', async () => {
+    const id = await convo(25 * H);
+    await send(id);
+    await s.drain(4);
+    expect(waSends).toHaveLength(0);
+    const rows = await s.q("select * from messages where direction = 'outbound'");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe('failed');
+    expect(rows[0]!.failure_reason).toBe('window_expired_no_template');
+    expect(rows[0]!.gb_message_id).toMatch(/^gb-msg-/);
+    const gbJob = (await s.q("select payload from outbox where type = 'gb_record_outbound'"))[0]!;
+    expect(gbJob.payload).toMatchObject({ status: 'failed', failureReason: 'window_expired_no_template' });
+    expect(s.telegram.sends).toEqual([
+      {
+        chatId: CHAT,
+        text: '⛔ Reply not sent — the 24-hour WhatsApp window for 15550100 has expired and no approved template is available.',
+      },
+    ]);
+  });
+
+  it('expired when the guest never wrote (null last_inbound_at)', async () => {
+    const id = await convo(null);
+    await send(id);
+    await s.drain(3);
+    expect(waSends).toHaveLength(0);
+    expect((await s.q("select status from messages where direction = 'outbound'"))[0]!.status).toBe('failed');
+  });
+});
+
+describe('wa_send_outbound failure handling', () => {
+  it('post-send commit is atomic: row sent + gb record together, so a retry after commit never re-sends', async () => {
+    const id = await convo(1 * H);
+    await send(id, 'k-imp1');
+    await s.worker.runOnce(new Date(Date.now() + 3_600_000)); // send + atomic commit
+    expect(waSends).toHaveLength(1);
+    expect((await s.q("select status from messages where outbound_key = 'k-imp1'"))[0]!.status).toBe('sent');
+    expect(await s.q("select * from outbox where type = 'gb_record_outbound'")).toHaveLength(1);
+    // The job is redelivered after the commit (e.g. worker died before markSucceeded): the terminal row guards.
+    await s.h.db.execute(sql`update outbox set state = 'pending' where type = 'wa_send_outbound'`);
+    await s.drain(3);
+    expect(waSends).toHaveLength(1);
+    expect(await s.q("select * from outbox where type = 'gb_record_outbound'")).toHaveLength(1);
+    expect((await s.q("select status, gb_message_id from messages where outbound_key = 'k-imp1'"))[0]!.gb_message_id).toMatch(/^gb-msg-/);
+  });
+
+  it('a failure inside the post-send transaction rolls back both writes together (no half state)', async () => {
+    const id = await convo(1 * H);
+    await send(id, 'k-imp1b');
+    const orig = OutboxRepo.prototype.enqueue;
+    OutboxRepo.prototype.enqueue = async function (this: OutboxRepo, job, exec) {
+      if (job.type === 'gb_record_outbound') throw new Error('db blip');
+      return orig.call(this, job, exec);
+    };
+    try {
+      await s.worker.runOnce(new Date(Date.now() + 3_600_000));
+    } finally {
+      OutboxRepo.prototype.enqueue = orig;
+    }
+    // Atomic: the row was NOT marked sent without its GB record (residual external-send race is accepted at-least-once).
+    expect((await s.q("select status from messages where outbound_key = 'k-imp1b'"))[0]!.status).toBe('pending');
+    expect(await s.q("select * from outbox where type = 'gb_record_outbound'")).toHaveLength(0);
+  });
+
+  it('4xx send failure: row failed, gb record failed, no retry', async () => {
+    const id = await convo(1 * H);
+    await send(id, 'k-4xx');
+    waFail = () => Object.assign(new Error('bad request'), { status: 400 });
+    await s.drain(4);
+    const rows = await s.q("select * from messages where outbound_key = 'k-4xx'");
+    expect(rows[0]!.status).toBe('failed');
+    expect(rows[0]!.failure_reason).toBe('send_failed_400');
+    const gb = await s.q("select payload from outbox where type = 'gb_record_outbound'");
+    expect(gb).toHaveLength(1);
+    expect(gb[0]!.payload).toMatchObject({ status: 'failed', failureReason: 'send_failed_400' });
+    const job = (await s.q("select state, attempts from outbox where type = 'wa_send_outbound'"))[0]!;
+    expect(job.state).toBe('succeeded');
+    expect(job.attempts).toBe(0);
+  });
+
+  it('5xx / network failure: throws so the outbox retries; recovers when Meta recovers', async () => {
+    const id = await convo(1 * H);
+    await send(id, 'k-5xx');
+    waFail = () => Object.assign(new Error('boom'), { status: 503 });
+    await s.drain(1);
+    let job = (await s.q("select state, attempts from outbox where type = 'wa_send_outbound'"))[0]!;
+    expect(job.state).toBe('pending');
+    expect(Number(job.attempts)).toBe(1);
+    expect((await s.q("select status from messages where outbound_key = 'k-5xx'"))[0]!.status).toBe('pending');
+    waFail = () => new Error('network down'); // no status
+    await s.drain(1);
+    job = (await s.q("select state, attempts from outbox where type = 'wa_send_outbound'"))[0]!;
+    expect(Number(job.attempts)).toBe(2);
+    waFail = null;
+    await s.drain(4);
+    expect(waSends).toHaveLength(1);
+    expect((await s.q("select status from messages where outbound_key = 'k-5xx'"))[0]!.status).toBe('sent');
+  });
+
+  it('429 / 408 are retryable: not marked failed, retried with backoff, then delivered on recovery', async () => {
+    const id = await convo(1 * H);
+    await send(id, 'k-429');
+    waFail = () => Object.assign(new Error('rate limited'), { status: 429 });
+    await s.drain(1);
+    let job = (await s.q("select state, attempts from outbox where type = 'wa_send_outbound'"))[0]!;
+    expect(job.state).toBe('pending'); // retried, NOT dead/failed
+    expect(Number(job.attempts)).toBe(1);
+    // the message row stays pending (no failed terminal state) and no failed GB record was written
+    expect((await s.q("select status from messages where outbound_key = 'k-429'"))[0]!.status).toBe('pending');
+    expect(await s.q("select 1 from outbox where type = 'gb_record_outbound'")).toHaveLength(0);
+    waFail = () => Object.assign(new Error('request timeout'), { status: 408 }); // 408 also retryable
+    await s.drain(1);
+    expect(Number((await s.q("select attempts from outbox where type = 'wa_send_outbound'"))[0]!.attempts)).toBe(2);
+    waFail = null;
+    await s.drain(4);
+    expect(waSends).toHaveLength(1);
+    expect((await s.q("select status from messages where outbound_key = 'k-429'"))[0]!.status).toBe('sent');
+  });
+});
+
+describe('gb_record_outbound', () => {
+  it('sets gb_message_id on the outbound row', async () => {
+    const id = await convo(1 * H);
+    await send(id, 'k-gb');
+    await s.drain(4);
+    expect((await s.q("select gb_message_id from messages where outbound_key = 'k-gb'"))[0]!.gb_message_id).toMatch(
+      /^gb-msg-/,
+    );
+  });
+});
