@@ -62,6 +62,55 @@ In `http` mode the service **fails fast at boot** if `GUIDED_BOOST_BASE_URL` or
 
 ---
 
+## 2a. Exact commands (verified against `package.json` + routes)
+
+Placeholders in `<…>` are set via env/secrets — never inline real values.
+
+```bash
+# Install + build (produces dist/server.js)
+npm ci
+npm run build
+
+# Run database migrations (standalone CLI; reads DATABASE_URL, applies drizzle/0000–0002).
+# Migrations ALSO run automatically on service boot — this is for an explicit pre-deploy run.
+DATABASE_URL="postgres://<user>:<pass>@<host>:5432/<db>" npm run db:migrate
+
+# Start the service (loads ./.env if present; in a container, env comes from the environment block)
+npm start
+#   dev loop instead: npm run dev
+
+# Health (liveness) — expect HTTP 200 {"status":"ok"}
+curl -fsS https://<staging-host>/health
+
+# Readiness (DB reachable + migrations applied) — expect 200; 503 if DB down
+curl -fsS https://<staging-host>/ready
+
+# Configure the Telegram webhook (secret_token must equal TELEGRAM_WEBHOOK_SECRET)
+curl -fsS -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
+  --data-urlencode "url=https://<staging-host>/webhooks/telegram" \
+  --data-urlencode "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
+
+# Obtain David's Telegram chat id (after David sends the bot a message) → result[].message.chat.id
+curl -fsS "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getUpdates"
+# then set TELEGRAM_AGENT_CHAT_ID=<that numeric id>
+
+# GB reachability only (does NOT hit a guessed endpoint; any status incl 401/404 proves reachable)
+curl -sS -o /dev/null -w "%{http_code}\n" "https://<GUIDED_BOOST_BASE_URL>/"
+```
+
+**Meta WhatsApp webhook** is configured in the Meta App dashboard (not a curl): App →
+WhatsApp → Configuration → Callback URL `https://<staging-host>/webhooks/whatsapp`,
+Verify token = `META_WEBHOOK_VERIFY_TOKEN`, subscribe to the `messages` field. Meta then
+calls `GET /webhooks/whatsapp` to verify; inbound `POST`s are HMAC-verified against
+`META_APP_SECRET`.
+
+**Verify Guided Boost connectivity (real):** there is no guessed health path — do NOT
+probe invented endpoints. Once David confirms the contract (§7) + base URL + key and
+`GUIDED_BOOST_MODE=http`, the real connectivity test is **one controlled `identify`**
+observed end-to-end via a staging inbound message (§8 step 2–3).
+
+---
+
 ## 3. Blockers to a real end-to-end test (what's genuinely needed)
 
 1. **A reachable staging host** (public HTTPS) running the service + a real Postgres.
