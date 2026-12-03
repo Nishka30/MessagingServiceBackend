@@ -159,6 +159,19 @@ describe('agents / activity', () => {
     gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents });
     expect(await mk().getAgentMessagingSettings()).toEqual({ agents });
   });
+  it('agents: empty chat_id/email do not shadow a later candidate; none -> undefined', async () => {
+    const agents = [
+      { agent_email: '', name: null, brands: ['HW'], app: 'telegram', chat_id: '', enabled: true },
+      { agent_email: 'real@x', name: null, brands: [], app: 'telegram', chat_id: '9', enabled: true },
+    ];
+    gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents });
+    const r = await mk().getAgentMessagingSettings();
+    expect(r.telegramAgentEmail).toBe('real@x');
+    expect(r.telegramChatId).toBe('9');
+    const empty = [{ agent_email: '', name: null, brands: [], app: 'telegram', chat_id: '', enabled: true }];
+    gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents: empty });
+    expect(await mk().getAgentMessagingSettings()).toEqual({ agents: empty });
+  });
   it('agents: empty list does not throw', async () => {
     gb().get('/api/messaging/agents').reply(200, { asOf: 'x', agents: [] });
     expect(await mk().getAgentMessagingSettings()).toEqual({ agents: [] });

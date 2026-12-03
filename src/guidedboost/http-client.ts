@@ -120,10 +120,16 @@ function messageBody(
   return body;
 }
 
+const PHASE1_BRAND_CODE = 'hw';
+
 /** First enabled telegram agent; with several, prefer one serving HW / the given brand. */
-function pickTelegramAgent(list: GbAgent[], brand?: string): GbAgent | undefined {
-  const tg = list.filter((a) => isObj(a) && a.app === 'telegram' && a.enabled === true);
-  const wanted = new Set(['hw', ...(brand ? [brand.toLowerCase()] : [])]);
+function pickTelegramAgent(
+  list: GbAgent[],
+  brand: string | undefined,
+  field: 'agent_email' | 'chat_id',
+): GbAgent | undefined {
+  const tg = list.filter((a) => isObj(a) && a.app === 'telegram' && a.enabled === true && str(a[field]));
+  const wanted = new Set([PHASE1_BRAND_CODE, ...(brand ? [brand.toLowerCase()] : [])]);
   const serves = (a: GbAgent) =>
     Array.isArray(a.brands) && a.brands.some((b) => typeof b === 'string' && wanted.has(b.toLowerCase()));
   return tg.find(serves) ?? tg[0];
@@ -183,9 +189,8 @@ function makeWire(opts: HttpGuidedBoostOpts) {
     async agentSettings(brand?: string): Promise<AgentSettings> {
       const raw = await call(opts, 'GET', '/api/messaging/agents');
       const list = isObj(raw) && Array.isArray(raw.agents) ? (raw.agents as GbAgent[]) : [];
-      const tg = pickTelegramAgent(list, brand);
-      const email = tg ? str(tg.agent_email) : undefined;
-      const chat = tg ? str(tg.chat_id) : undefined;
+      const email = str(pickTelegramAgent(list, brand, 'agent_email')?.agent_email);
+      const chat = str(pickTelegramAgent(list, brand, 'chat_id')?.chat_id);
       return {
         agents: list,
         ...(email ? { telegramAgentEmail: email } : {}),
