@@ -1,10 +1,13 @@
+import type { Logger } from 'pino';
 import type { Db } from '../../db/client.js';
 import type { ConversationsRepo } from '../../db/conversations.repo.js';
 import type { MessagesRepo } from '../../db/messages.repo.js';
 import { isWindowValid } from '../../domain/window.js';
 import type { OutboundMessage, SendResult } from '../../providers/provider.types.js';
+import type { MetaGraphError } from '../../providers/whatsapp/provider.js';
 import type { OutboxHandler } from '../registry.js';
 import type { OutboxRepo } from '../repo.js';
+import { scrubPii } from '../../logging/sanitize.js';
 import type { TelegramSender } from './relay-to-telegram.js';
 
 export interface WaSender {
@@ -19,6 +22,7 @@ export interface WaSendOutboundDeps {
   whatsapp: WaSender;
   telegram: TelegramSender;
   agentChatId: string;
+  logger?: Logger;
   now?: () => Date;
 }
 
@@ -60,14 +64,41 @@ export function makeWaSendOutbound(deps: WaSendOutboundDeps): OutboxHandler {
         ({ providerMessageId } = await deps.whatsapp.send({ to: convo.waPhone, text: p.text }));
       } catch (err) {
         const status = (err as { status?: unknown } | null)?.status;
+        const waError = (err as { waError?: Partial<MetaGraphError> } | null)?.waError;
         // Retryable (rethrow → outbox backoff): transport/non-HTTP errors, 5xx, and the transient
         // 4xx codes 408 (Request Timeout) and 429 (Too Many Requests / rate limit). The existing
-        // idempotency protection (outbound_key) makes a retried send safe.
+        // idempotency protection (outbound_key) makes a retried send safe. Computed before logging
+        // only so the log can be tagged; the retry decision itself is unchanged.
         const isNonRetryableClientError =
           typeof status === 'number' && status >= 400 && status <= 499 && status !== 408 && status !== 429;
+        // Capture Meta's actual error BEFORE any swallow. scrubPii() strips URLs/token-shaped strings
+        // and redacts phone-like PII (incl. separators). The access token, headers, secrets and the
+        // message body are never present in waError, so none can be logged.
+        const loggable = waError
+          ? {
+              ...waError,
+              ...(typeof waError.message === 'string' ? { message: scrubPii(waError.message) } : {}),
+              ...(typeof waError.details === 'string' ? { details: scrubPii(waError.details) } : {}),
+            }
+          : { status };
+        deps.logger?.warn(
+          { event: 'whatsapp_send_failed', conversationId: p.conversationId, willRetry: !isNonRetryableClientError, ...loggable },
+          'whatsapp outbound send failed',
+        );
         if (!isNonRetryableClientError) throw err;
         // Non-retryable client error: record the failed attempt (row + GB record atomically) and stop retrying.
-        const failureReason = `send_failed_${status}`;
+        // Enrich the durable failure reason with Meta's real cause so it survives in the DB + GB record even
+        // without log access. The structured `code` is used verbatim (never redacted), and any leading
+        // "(#code)" is stripped from the scrubbed message to avoid duplicating it.
+        const codeStr = typeof waError?.code === 'number' ? `#${waError.code}` : '';
+        const msgStr =
+          typeof waError?.message === 'string'
+            ? scrubPii(waError.message).replace(/^\(#[^)]*\)\s*/, codeStr ? '' : '$&')
+            : '';
+        const metaDetail = [codeStr, msgStr].filter(Boolean).join(' ').trim();
+        const failureReason = metaDetail
+          ? `send_failed_${status}: ${metaDetail}`.slice(0, 280)
+          : `send_failed_${status}`;
         await deps.db.transaction(async (tx) => {
           const exec = tx as unknown as Db;
           await deps.messages.updateOutbound(row.id, { status: 'failed', failureReason }, exec);
