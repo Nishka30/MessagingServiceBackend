@@ -172,13 +172,14 @@ describe('wa_send_outbound failure handling', () => {
           message: '(#131030) Recipient phone number not in allowed list',
           type: 'OAuthException',
           errorSubcode: 2655007,
-          details: 'Recipient phone number not in allowed list: 916291764011',
+          // separator-formatted number: must still be fully redacted
+          details: 'Recipient phone number not in allowed list: +91 62917 64011',
           fbtraceId: 'AxyzTRACE',
         },
       });
     await s.drain(4);
 
-    // structured Meta fields were logged
+    // structured Meta fields were logged, tagged as terminal (not retryable)
     const log = logs.find((l) => l.event === 'whatsapp_send_failed')!;
     expect(log).toMatchObject({
       status: 400,
@@ -188,9 +189,11 @@ describe('wa_send_outbound failure handling', () => {
       phoneNumberId: '1302628199594276',
       messageType: 'text',
       fbtraceId: 'AxyzTRACE',
+      willRetry: false,
     });
-    // guest phone number is redacted out of the logged details
-    expect(String(log.details)).not.toContain('916291764011');
+    // separator-formatted guest phone number is redacted out of the logged details
+    expect(String(log.details)).not.toContain('62917');
+    expect(String(log.details)).not.toContain('64011');
     expect(String(log.details)).toContain('[redacted]');
 
     // durable failure_reason now carries Meta's real reason (code preserved)

@@ -7,7 +7,7 @@ import type { OutboundMessage, SendResult } from '../../providers/provider.types
 import type { MetaGraphError } from '../../providers/whatsapp/provider.js';
 import type { OutboxHandler } from '../registry.js';
 import type { OutboxRepo } from '../repo.js';
-import { sanitizeAlertText } from '../worker.js';
+import { scrubPii } from '../../logging/sanitize.js';
 import type { TelegramSender } from './relay-to-telegram.js';
 
 export interface WaSender {
@@ -65,36 +65,37 @@ export function makeWaSendOutbound(deps: WaSendOutboundDeps): OutboxHandler {
       } catch (err) {
         const status = (err as { status?: unknown } | null)?.status;
         const waError = (err as { waError?: Partial<MetaGraphError> } | null)?.waError;
-        // Capture Meta's actual error BEFORE any swallow. scrub() strips token-shaped strings and
-        // redacts phone-like digit runs (guest PII); the access token, headers, secrets and the
+        // Retryable (rethrow → outbox backoff): transport/non-HTTP errors, 5xx, and the transient
+        // 4xx codes 408 (Request Timeout) and 429 (Too Many Requests / rate limit). The existing
+        // idempotency protection (outbound_key) makes a retried send safe. Computed before logging
+        // only so the log can be tagged; the retry decision itself is unchanged.
+        const isNonRetryableClientError =
+          typeof status === 'number' && status >= 400 && status <= 499 && status !== 408 && status !== 429;
+        // Capture Meta's actual error BEFORE any swallow. scrubPii() strips URLs/token-shaped strings
+        // and redacts phone-like PII (incl. separators). The access token, headers, secrets and the
         // message body are never present in waError, so none can be logged.
-        const scrub = (s: string): string => sanitizeAlertText(s).replace(/\d{7,}/g, '[redacted]');
         const loggable = waError
           ? {
               ...waError,
-              ...(typeof waError.message === 'string' ? { message: scrub(waError.message) } : {}),
-              ...(typeof waError.details === 'string' ? { details: scrub(waError.details) } : {}),
+              ...(typeof waError.message === 'string' ? { message: scrubPii(waError.message) } : {}),
+              ...(typeof waError.details === 'string' ? { details: scrubPii(waError.details) } : {}),
             }
           : { status };
         deps.logger?.warn(
-          { event: 'whatsapp_send_failed', conversationId: p.conversationId, ...loggable },
+          { event: 'whatsapp_send_failed', conversationId: p.conversationId, willRetry: !isNonRetryableClientError, ...loggable },
           'whatsapp outbound send failed',
         );
-        // Retryable (rethrow → outbox backoff): transport/non-HTTP errors, 5xx, and the transient
-        // 4xx codes 408 (Request Timeout) and 429 (Too Many Requests / rate limit). The existing
-        // idempotency protection (outbound_key) makes a retried send safe.
-        const isNonRetryableClientError =
-          typeof status === 'number' && status >= 400 && status <= 499 && status !== 408 && status !== 429;
         if (!isNonRetryableClientError) throw err;
         // Non-retryable client error: record the failed attempt (row + GB record atomically) and stop retrying.
-        // Enrich the durable failure reason with Meta's own message/code (scrubbed) when available, so the
-        // real cause survives in the DB + GB record even without access to logs.
-        const metaDetail =
+        // Enrich the durable failure reason with Meta's real cause so it survives in the DB + GB record even
+        // without log access. The structured `code` is used verbatim (never redacted), and any leading
+        // "(#code)" is stripped from the scrubbed message to avoid duplicating it.
+        const codeStr = typeof waError?.code === 'number' ? `#${waError.code}` : '';
+        const msgStr =
           typeof waError?.message === 'string'
-            ? scrub(waError.message)
-            : typeof waError?.code === 'number'
-              ? `#${waError.code}`
-              : '';
+            ? scrubPii(waError.message).replace(/^\(#[^)]*\)\s*/, codeStr ? '' : '$&')
+            : '';
+        const metaDetail = [codeStr, msgStr].filter(Boolean).join(' ').trim();
         const failureReason = metaDetail
           ? `send_failed_${status}: ${metaDetail}`.slice(0, 280)
           : `send_failed_${status}`;
