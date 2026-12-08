@@ -88,7 +88,8 @@ Config is validated with zod at boot; empty values count as unset. See `.env.exa
 | | `META_WEBHOOK_VERIFY_TOKEN` | | webhook subscription handshake |
 | | `WHATSAPP_BUSINESS_NUMBER` | | |
 | Telegram | `TELEGRAM_BOT_TOKEN` | | |
-| | `TELEGRAM_AGENT_CHAT_ID` | | single agent chat (Phase 1) |
+| | `TELEGRAM_AGENT_CHAT_ID` | | authorized agent chat — the ONLY chat allowed to reply/send |
+| | `TELEGRAM_AGENT_CHAT_IDS` | | optional comma-separated extra **receive-only** relay recipients (agent chat is always included) |
 | | `TELEGRAM_WEBHOOK_SECRET` | | checked against the webhook secret-token header |
 | Guided Boost | `GUIDED_BOOST_MODE` | fake | `fake` or `http` |
 | | `GUIDED_BOOST_BASE_URL` | | needed for `http` |
@@ -115,7 +116,7 @@ Config is validated with zod at boot; empty values count as unset. See `.env.exa
 
 - **WhatsApp (Meta)**: in the Meta app's WhatsApp configuration set the callback URL to `https://<host>/webhooks/whatsapp` and the verify token to `META_WEBHOOK_VERIFY_TOKEN` (handled by the GET handshake). Set `META_APP_SECRET` so POST signatures are verified. Subscribe to the `messages` field.
 - **Telegram**: register the bot webhook (Bot API `setWebhook`) with url `https://<host>/webhooks/telegram` and `secret_token` equal to `TELEGRAM_WEBHOOK_SECRET`.
-- In Phase 1 the single agent chat is configured by env: `TELEGRAM_AGENT_CHAT_ID`.
+- In Phase 1 the authorized agent chat is configured by env: `TELEGRAM_AGENT_CHAT_ID`. To mirror inbound inquiries to additional **receive-only** Telegram accounts, set `TELEGRAM_AGENT_CHAT_IDS` (comma-separated); each listed chat gets its own copy of every relay, but only `TELEGRAM_AGENT_CHAT_ID` is authorized to reply (drive WhatsApp sends) — replies from any other chat are ignored by the allowlist. Historical messages are never re-sent; fan-out applies only to new inbound messages.
 
 Both endpoints must be reachable over public HTTPS (use a tunnel for local testing).
 
