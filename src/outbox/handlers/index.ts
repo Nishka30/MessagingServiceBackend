@@ -59,6 +59,7 @@ export function registerOutboundPipeline(
       whatsapp: d.whatsapp,
       telegram: d.telegram,
       agentChatId: d.agentChatId,
+      logger: d.logger,
     }),
   );
   registry.register('gb_record_outbound', makeGbRecordOutbound({ conversations, messages, gb: d.gb, agentEmail: d.agentEmail, resolveAgentEmail: d.resolveAgentEmail }));
