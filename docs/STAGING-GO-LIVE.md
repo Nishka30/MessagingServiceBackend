@@ -46,7 +46,8 @@ the WhatsApp webhook route will not register.
 | `META_WEBHOOK_VERIFY_TOKEN` | GET-challenge verify token (you generate) | generate, e.g. `openssl rand -hex 32` |
 | `WHATSAPP_BUSINESS_NUMBER` | the business number (display/reference) | Meta |
 | `TELEGRAM_BOT_TOKEN` | bot token | Telegram (secret) |
-| `TELEGRAM_AGENT_CHAT_ID` | David's numeric Telegram chat id | obtain live (§5) |
+| `TELEGRAM_AGENT_CHAT_ID` | David's numeric Telegram chat id (the only chat allowed to reply) | obtain live (§5) |
+| `TELEGRAM_AGENT_CHAT_IDS` | optional comma-separated **receive-only** extra recipients (David always included) | optional |
 | `TELEGRAM_WEBHOOK_SECRET` | secret-token for `/webhooks/telegram` (you generate) | generate |
 | `DEFAULT_BRAND` | defaults to `Himalayan Wonders` | config |
 | `OUTBOX_*` | worker tuning (sensible defaults) | config |

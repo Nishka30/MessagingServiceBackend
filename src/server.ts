@@ -18,6 +18,24 @@ import { AgentIdentityResolver, resolveEffectiveChatId } from './guidedboost/age
 import { createGuidedBoostClient } from './guidedboost/index.js';
 import { registerInboundPipeline, registerOutboundPipeline } from './outbox/handlers/index.js';
 
+/** Parse a comma-separated chat-id list; trims, drops empties. */
+function parseChatIds(csv: string | undefined): string[] {
+  return csv ? csv.split(',').map((s) => s.trim()).filter((s) => s !== '') : [];
+}
+
+/** Order-preserving de-duplication; drops empties. */
+function dedupeChatIds(ids: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of ids) {
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
 async function main(): Promise<void> {
   let config: AppConfig;
   try {
@@ -81,7 +99,11 @@ async function main(): Promise<void> {
   };
   // An unset agent chat id must fail like "not configured", never send to an empty chat.
   const agentChatId = effectiveChatId;
-  const telegramReady = telegram && agentChatId ? telegram : undefined;
+  // Relay recipient set (fan-out): the authorized agent chat ALWAYS included (so it keeps receiving),
+  // plus any additional receive-only chats from TELEGRAM_AGENT_CHAT_IDS. Deduplicated, empties dropped.
+  // Only `agentChatId` is authorized to reply/send — the extra recipients are receive-only.
+  const relayChatIds = dedupeChatIds([agentChatId ?? '', ...parseChatIds(config.TELEGRAM_AGENT_CHAT_IDS)]);
+  const telegramReady = telegram && relayChatIds.length > 0 ? telegram : undefined;
   const pipelineDeps = {
     db: handle.db,
     outbox: outboxRepo,
@@ -89,6 +111,7 @@ async function main(): Promise<void> {
     gb,
     telegram: telegramReady ?? { send: notConfigured, editMessage: notConfigured },
     agentChatId: agentChatId ?? '',
+    relayChatIds,
   };
   registerInboundPipeline(registry, pipelineDeps);
   registerOutboundPipeline(registry, {

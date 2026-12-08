@@ -19,6 +19,9 @@ export const envSchema = z.object({
 
   TELEGRAM_BOT_TOKEN: optionalStr,
   TELEGRAM_AGENT_CHAT_ID: optionalStr,
+  // Optional comma-separated list of ADDITIONAL receive-only relay recipients. The authorized agent
+  // (TELEGRAM_AGENT_CHAT_ID / GB-discovered) is always included and remains the only chat allowed to reply.
+  TELEGRAM_AGENT_CHAT_IDS: optionalStr,
   TELEGRAM_WEBHOOK_SECRET: optionalStr,
 
   GUIDED_BOOST_MODE: z.enum(['fake', 'http']).default('fake'),
