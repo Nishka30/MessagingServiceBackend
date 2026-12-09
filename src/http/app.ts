@@ -23,6 +23,8 @@ export interface AppDeps {
   conversationsRepo?: ConversationsRepo;
   telegramRelaysRepo?: TelegramRelaysRepo;
   agentChatId?: string;
+  /** Reply-authorized chats (incl. the agent). When set, supersedes agentChatId for the allowlist. */
+  replyChatIds?: string[];
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
@@ -52,6 +54,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         relaysRepo: deps.telegramRelaysRepo,
         outboxRepo: deps.outboxRepo,
         agentChatId: deps.agentChatId,
+        replyChatIds: deps.replyChatIds,
       }),
     );
   }

@@ -32,7 +32,14 @@ export const WINDOW_EXPIRED = 'window_expired_no_template';
 export function makeWaSendOutbound(deps: WaSendOutboundDeps): OutboxHandler {
   const now = deps.now ?? (() => new Date());
   return async (job) => {
-    const p = job.payload as { conversationId: string; text: string; outboundKey?: string; guestFirstName?: string };
+    const p = job.payload as {
+      conversationId: string;
+      text: string;
+      outboundKey?: string;
+      guestFirstName?: string;
+      /** Telegram chat that authored this reply; used downstream to attribute the GB sender correctly. */
+      replyChatId?: string;
+    };
     const outboundKey = p.outboundKey ?? job.idempotencyKey;
     if (!outboundKey) throw new Error('wa_send_outbound: no outbound key (payload.outboundKey or job idempotencyKey)');
 
@@ -54,6 +61,7 @@ export function makeWaSendOutbound(deps: WaSendOutboundDeps): OutboxHandler {
       phone: convo.waPhone,
       gbConversationId: convo.gbConversationId ?? undefined,
       text: p.text,
+      replyChatId: p.replyChatId,
     };
     const gbKey = `gbrec-out:${outboundKey}`;
 

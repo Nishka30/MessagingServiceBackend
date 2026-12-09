@@ -11,6 +11,11 @@ export interface GbRecordOutboundDeps {
   agentEmail?: string;
   /** Lazy discovery from GB (AgentIdentityResolver.getAgentEmail); must not throw. */
   resolveAgentEmail?: () => Promise<string | undefined>;
+  /**
+   * The primary authorized agent chat (David). The discovered/override agent email identifies THIS
+   * chat only. A reply from any other authorized chat must NOT be attributed to it — see below.
+   */
+  agentChatId?: string;
 }
 
 export function makeGbRecordOutbound(deps: GbRecordOutboundDeps): OutboxHandler {
@@ -22,15 +27,25 @@ export function makeGbRecordOutbound(deps: GbRecordOutboundDeps): OutboxHandler 
       text: string;
       status: string;
       failureReason?: string;
+      replyChatId?: string;
     };
     const msg = await deps.messages.getById(p.messageId);
     if (!msg) throw new Error('gb_record_outbound: message not found');
     const convo = await deps.conversations.getById(msg.conversationId);
     // Identify hasn't resolved the GB conversation yet: throw so the outbox retries.
     if (!convo?.gbConversationId) throw new Error('gb_record_outbound: gb conversation not resolved yet');
-    let agentEmail = deps.agentEmail;
-    if (!agentEmail && deps.resolveAgentEmail) {
-      try { agentEmail = await deps.resolveAgentEmail(); } catch { agentEmail = undefined; }
+    // The agent email (override or GB-discovered) identifies the PRIMARY agent chat only. Attribute it
+    // solely when the reply came from that chat (or when the chat is unknown — back-compat/non-reply
+    // flows). A reply from any other authorized chat is recorded WITHOUT an agent email rather than
+    // being misattributed to the primary agent.
+    const fromPrimaryAgent =
+      !p.replyChatId || !deps.agentChatId || String(p.replyChatId) === String(deps.agentChatId);
+    let agentEmail: string | undefined;
+    if (fromPrimaryAgent) {
+      agentEmail = deps.agentEmail;
+      if (!agentEmail && deps.resolveAgentEmail) {
+        try { agentEmail = await deps.resolveAgentEmail(); } catch { agentEmail = undefined; }
+      }
     }
     const r = await deps.gb.recordOutboundMessage({
       conversationId: convo.gbConversationId,

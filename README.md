@@ -90,6 +90,7 @@ Config is validated with zod at boot; empty values count as unset. See `.env.exa
 | Telegram | `TELEGRAM_BOT_TOKEN` | | |
 | | `TELEGRAM_AGENT_CHAT_ID` | | authorized agent chat — the ONLY chat allowed to reply/send |
 | | `TELEGRAM_AGENT_CHAT_IDS` | | optional comma-separated extra **receive-only** relay recipients (agent chat is always included) |
+| | `TELEGRAM_REPLY_CHAT_IDS` | | **temporary/opt-in** comma-separated extra chats authorized to **reply** (agent chat always authorized). Replies from these chats are **not** attributed to the agent in Guided Boost. Unset ⇒ only the agent chat can reply |
 | | `TELEGRAM_WEBHOOK_SECRET` | | checked against the webhook secret-token header |
 | Guided Boost | `GUIDED_BOOST_MODE` | fake | `fake` or `http` |
 | | `GUIDED_BOOST_BASE_URL` | | needed for `http` |
@@ -117,6 +118,7 @@ Config is validated with zod at boot; empty values count as unset. See `.env.exa
 - **WhatsApp (Meta)**: in the Meta app's WhatsApp configuration set the callback URL to `https://<host>/webhooks/whatsapp` and the verify token to `META_WEBHOOK_VERIFY_TOKEN` (handled by the GET handshake). Set `META_APP_SECRET` so POST signatures are verified. Subscribe to the `messages` field.
 - **Telegram**: register the bot webhook (Bot API `setWebhook`) with url `https://<host>/webhooks/telegram` and `secret_token` equal to `TELEGRAM_WEBHOOK_SECRET`.
 - In Phase 1 the authorized agent chat is configured by env: `TELEGRAM_AGENT_CHAT_ID`. To mirror inbound inquiries to additional **receive-only** Telegram accounts, set `TELEGRAM_AGENT_CHAT_IDS` (comma-separated); each listed chat gets its own copy of every relay, but only `TELEGRAM_AGENT_CHAT_ID` is authorized to reply (drive WhatsApp sends) — replies from any other chat are ignored by the allowlist. Historical messages are never re-sent; fan-out applies only to new inbound messages.
+- **Temporary reply authorization (opt-in):** to let additional chats *reply* (drive WhatsApp sends) during end-to-end testing, set `TELEGRAM_REPLY_CHAT_IDS` (comma-separated). The agent chat (`TELEGRAM_AGENT_CHAT_ID`) is always authorized; this var only *adds* repliers. When unset, behavior is unchanged — only the agent chat can reply and all other chats (including `TELEGRAM_AGENT_CHAT_IDS` recipients) stay receive-only. The reply-authorized set is independent of the receive-only fan-out set, and the same webhook secret, reply-to card mapping, correlation, and idempotency controls apply to every reply. **Identity note:** replies from these extra chats are **not** attributed to the agent in Guided Boost — they are recorded without an `agent_email`, because those chats are not registered GB agents (attribution is keyed on the originating chat matching the agent chat). To revoke, clear `TELEGRAM_REPLY_CHAT_IDS` and redeploy; receive-only behavior is restored immediately for those chats.
 
 Both endpoints must be reachable over public HTTPS (use a tunnel for local testing).
 
