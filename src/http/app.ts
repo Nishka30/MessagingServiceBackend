@@ -2,6 +2,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { newCorrelationId } from '../logging/request-context.js';
 import { healthRoutes } from './health.js';
 import { whatsappWebhookRoutes } from './webhooks/whatsapp.js';
+import { twilioWhatsappWebhookRoutes } from './webhooks/twilio-whatsapp.js';
 import { telegramWebhookRoutes } from './webhooks/telegram.js';
 import type { ConversationsRepo } from '../db/conversations.repo.js';
 import type { TelegramRelaysRepo } from '../db/telegram-relays.repo.js';
@@ -10,12 +11,17 @@ import type { Db } from '../db/client.js';
 import type { InboundEventsRepo } from '../db/inbound-events.repo.js';
 import type { OutboxRepo } from '../outbox/repo.js';
 import type { WhatsAppCloudProvider } from '../providers/whatsapp/provider.js';
+import type { TwilioWhatsAppProvider } from '../providers/whatsapp-twilio/provider.js';
 
 export interface AppDeps {
   logger: FastifyBaseLogger;
   checkReady?: () => Promise<boolean>;
   readyTimeoutMs?: number;
   whatsappProvider?: WhatsAppCloudProvider;
+  /** Twilio-hosted WhatsApp inbound transport (separate endpoint; requires publicBaseUrl). */
+  twilioWhatsappProvider?: TwilioWhatsAppProvider;
+  /** External origin (scheme+host) used to validate Twilio signatures behind the Render proxy. */
+  publicBaseUrl?: string;
   db?: Db;
   inboundEventsRepo?: InboundEventsRepo;
   outboxRepo?: OutboxRepo;
@@ -43,6 +49,23 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         provider: deps.whatsappProvider,
         inboundEventsRepo: deps.inboundEventsRepo,
         outboxRepo: deps.outboxRepo,
+      }),
+    );
+  }
+  if (
+    deps.twilioWhatsappProvider &&
+    deps.publicBaseUrl &&
+    deps.db &&
+    deps.inboundEventsRepo &&
+    deps.outboxRepo
+  ) {
+    app.register(
+      twilioWhatsappWebhookRoutes({
+        db: deps.db,
+        provider: deps.twilioWhatsappProvider,
+        inboundEventsRepo: deps.inboundEventsRepo,
+        outboxRepo: deps.outboxRepo,
+        publicBaseUrl: deps.publicBaseUrl,
       }),
     );
   }
