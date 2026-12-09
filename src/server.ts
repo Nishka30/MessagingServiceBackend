@@ -14,6 +14,7 @@ import { OutboxWorker } from './outbox/worker.js';
 import { TelegramAlerter } from './alerting/telegram-alerter.js';
 import { TelegramProvider } from './providers/telegram/provider.js';
 import { WhatsAppCloudProvider } from './providers/whatsapp/provider.js';
+import { TwilioWhatsAppProvider } from './providers/whatsapp-twilio/provider.js';
 import { AgentIdentityResolver, resolveEffectiveChatId } from './guidedboost/agent-identity.js';
 import { createGuidedBoostClient } from './guidedboost/index.js';
 import { registerInboundPipeline, registerOutboundPipeline } from './outbox/handlers/index.js';
@@ -76,6 +77,16 @@ async function main(): Promise<void> {
           defaultBrand: config.DEFAULT_BRAND,
         })
       : undefined,
+    // Twilio-hosted WhatsApp inbound: separate endpoint, registered only when the auth token AND the
+    // public base URL (for signature validation behind the proxy) are both configured. Fail-closed.
+    twilioWhatsappProvider:
+      config.TWILIO_AUTH_TOKEN && config.PUBLIC_BASE_URL
+        ? new TwilioWhatsAppProvider({
+            authToken: config.TWILIO_AUTH_TOKEN,
+            defaultBrand: config.DEFAULT_BRAND,
+          })
+        : undefined,
+    publicBaseUrl: config.PUBLIC_BASE_URL,
     db: handle.db,
     inboundEventsRepo: new InboundEventsRepo(handle.db),
     outboxRepo,
@@ -94,6 +105,11 @@ async function main(): Promise<void> {
   });
   if (!config.META_APP_SECRET) {
     app.log.warn('META_APP_SECRET not set: /webhooks/whatsapp is NOT registered');
+  }
+  if (config.TWILIO_AUTH_TOKEN && !config.PUBLIC_BASE_URL) {
+    app.log.warn(
+      'TWILIO_AUTH_TOKEN set but PUBLIC_BASE_URL missing: /webhooks/twilio/whatsapp is NOT registered (cannot validate signatures)',
+    );
   }
   // Unknown types dead-letter, so every live job type needs a handler registered here.
   const registry = new HandlerRegistry();

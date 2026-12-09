@@ -17,6 +17,14 @@ export const envSchema = z.object({
   META_WEBHOOK_VERIFY_TOKEN: optionalStr,
   WHATSAPP_BUSINESS_NUMBER: optionalStr,
 
+  // Twilio-hosted WhatsApp inbound (separate /webhooks/twilio/whatsapp endpoint; does not affect the
+  // Meta endpoint or outbound sending). The route registers only when BOTH of these are set.
+  // TWILIO_AUTH_TOKEN validates X-Twilio-Signature (fail-closed when missing).
+  TWILIO_AUTH_TOKEN: optionalStr,
+  // External origin Twilio signs against, e.g. https://messagingservice.onrender.com (no trailing
+  // slash, no path). Used instead of untrusted forwarded headers to reconstruct the exact signed URL.
+  PUBLIC_BASE_URL: optionalStr,
+
   TELEGRAM_BOT_TOKEN: optionalStr,
   TELEGRAM_AGENT_CHAT_ID: optionalStr,
   // Optional comma-separated list of ADDITIONAL receive-only relay recipients. The authorized agent

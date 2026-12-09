@@ -45,6 +45,8 @@ the WhatsApp webhook route will not register.
 | `META_APP_SECRET` | HMAC signing secret for webhook verification | Meta (secret) |
 | `META_WEBHOOK_VERIFY_TOKEN` | GET-challenge verify token (you generate) | generate, e.g. `openssl rand -hex 32` |
 | `WHATSAPP_BUSINESS_NUMBER` | the business number (display/reference) | Meta |
+| `TWILIO_AUTH_TOKEN` | Twilio Auth Token; validates `X-Twilio-Signature` on `/webhooks/twilio/whatsapp`. Only needed if the WhatsApp number is managed via Twilio | Twilio (secret), optional |
+| `PUBLIC_BASE_URL` | external origin Twilio signs against, e.g. `https://<staging-host>` (no trailing slash/path). Required with `TWILIO_AUTH_TOKEN` | config, optional |
 | `TELEGRAM_BOT_TOKEN` | bot token | Telegram (secret) |
 | `TELEGRAM_AGENT_CHAT_ID` | David's numeric Telegram chat id (the only chat allowed to reply) | obtain live (§5) |
 | `TELEGRAM_AGENT_CHAT_IDS` | optional comma-separated **receive-only** extra recipients (David always included) | optional |

@@ -2,7 +2,10 @@ export type ProviderName = 'whatsapp' | 'telegram';
 
 export interface MediaRef {
   type: string;
+  /** Provider media handle to download later (Meta Cloud API). */
   id?: string;
+  /** Direct media URL (Twilio hosts media at a URL instead of an id; requires Basic auth to fetch). */
+  url?: string;
   mimeType?: string;
   filename?: string;
   caption?: string;
