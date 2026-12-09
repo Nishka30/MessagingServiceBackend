@@ -84,6 +84,9 @@ async function main(): Promise<void> {
     conversationsRepo: new ConversationsRepo(handle.db),
     telegramRelaysRepo: new TelegramRelaysRepo(handle.db),
     agentChatId: effectiveChatId,
+    // Reply-authorized set: the primary agent ALWAYS plus any opt-in TELEGRAM_REPLY_CHAT_IDS. Unset =>
+    // just the primary agent (receive-only for everyone else). Extra repliers are not attributed to David.
+    replyChatIds: dedupeChatIds([effectiveChatId ?? '', ...parseChatIds(config.TELEGRAM_REPLY_CHAT_IDS)]),
     checkReady: async () => {
       await handle.db.execute(sql`select 1`);
       return true;
@@ -99,9 +102,9 @@ async function main(): Promise<void> {
   };
   // An unset agent chat id must fail like "not configured", never send to an empty chat.
   const agentChatId = effectiveChatId;
-  // Relay recipient set (fan-out): the authorized agent chat ALWAYS included (so it keeps receiving),
-  // plus any additional receive-only chats from TELEGRAM_AGENT_CHAT_IDS. Deduplicated, empties dropped.
-  // Only `agentChatId` is authorized to reply/send — the extra recipients are receive-only.
+  // Relay recipient set (fan-out, who RECEIVES cards): the agent chat ALWAYS included, plus any extra
+  // chats from TELEGRAM_AGENT_CHAT_IDS. Who may REPLY is a separate set (replyChatIds, built above from
+  // TELEGRAM_REPLY_CHAT_IDS) — receiving a card does not by itself authorize replying.
   const relayChatIds = dedupeChatIds([agentChatId ?? '', ...parseChatIds(config.TELEGRAM_AGENT_CHAT_IDS)]);
   const telegramReady = telegram && relayChatIds.length > 0 ? telegram : undefined;
   const pipelineDeps = {
