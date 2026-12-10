@@ -88,6 +88,9 @@ async function main(): Promise<void> {
             defaultBrand: config.DEFAULT_BRAND,
           })
         : undefined,
+    // Which provider processes inbound messages. The non-selected provider's route quiet-acks (200)
+    // without creating events/jobs, so the same message is never ingested twice. Default 'meta'.
+    inboundProvider: config.WHATSAPP_INBOUND_PROVIDER,
     publicBaseUrl: config.PUBLIC_BASE_URL,
     db: handle.db,
     inboundEventsRepo: new InboundEventsRepo(handle.db),
@@ -161,7 +164,10 @@ async function main(): Promise<void> {
       defaultBrand: config.DEFAULT_BRAND,
     });
   }
-  logger.info({ outboundProvider: config.WHATSAPP_OUTBOUND_PROVIDER }, 'whatsapp outbound provider selected');
+  logger.info(
+    { inboundProvider: config.WHATSAPP_INBOUND_PROVIDER, outboundProvider: config.WHATSAPP_OUTBOUND_PROVIDER },
+    'whatsapp provider selection',
+  );
   registerInboundPipeline(registry, pipelineDeps);
   registerOutboundPipeline(registry, {
     ...pipelineDeps,

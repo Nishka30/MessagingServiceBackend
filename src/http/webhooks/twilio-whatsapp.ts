@@ -18,6 +18,13 @@ export interface TwilioWhatsAppWebhookDeps {
    * trusted to reconstruct the URL; this value is.
    */
   publicBaseUrl: string;
+  /**
+   * Whether Twilio is the selected inbound provider. When false, the route still registers and still
+   * validates X-Twilio-Signature (bad/missing signatures are still rejected), but a valid request is
+   * quiet-acked with empty TwiML (200) WITHOUT creating any inbound event, message, or outbox job.
+   * Defaults to true (unchanged behavior when unset).
+   */
+  active?: boolean;
 }
 
 // Minimal valid TwiML telling Twilio the callback succeeded with no reply message.
@@ -52,6 +59,12 @@ export function twilioWhatsappWebhookRoutes(deps: TwilioWhatsAppWebhookDeps) {
         // Fail closed on missing/invalid signature or missing token. 403 is Twilio's own convention.
         return reply.code(403).send();
       }
+
+      // Inbound-provider selection: when Twilio is NOT the selected inbound provider, acknowledge with
+      // valid TwiML (200) AFTER signature validation but persist/enqueue nothing. Validating first keeps
+      // the security posture intact; only ingestion is skipped, so Meta remains the sole processor and
+      // no duplicate events/jobs are created.
+      if (deps.active === false) return reply.code(200).type('text/xml').send(EMPTY_TWIML);
 
       const event = deps.provider.parseInbound(params);
       if (!event || event.kind !== 'message') {

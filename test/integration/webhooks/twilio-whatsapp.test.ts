@@ -26,9 +26,11 @@ beforeEach(async () => {
   await runMigrations(h);
   app = buildApp({
     logger: pino({ level: 'silent' }),
+    // Twilio is the selected inbound provider here; the Meta route is present but quiet-acks.
+    inboundProvider: 'twilio',
     twilioWhatsappProvider: new TwilioWhatsAppProvider({ authToken: TWILIO_TOKEN, defaultBrand: 'brand' }),
     publicBaseUrl: BASE,
-    // Meta provider present too, to prove the two endpoints coexist (regression).
+    // Meta provider present too, to prove the Meta endpoint still validates but does not ingest.
     whatsappProvider: new WhatsAppCloudProvider({
       phoneNumberId: 'p',
       accessToken: 't',
@@ -182,7 +184,7 @@ describe('POST /webhooks/twilio/whatsapp', () => {
   });
 });
 
-describe('Meta /webhooks/whatsapp regression (coexists with the Twilio endpoint)', () => {
+describe('Meta /webhooks/whatsapp quiet-ack while Twilio is the selected inbound provider', () => {
   const metaSign = (raw: string) => 'sha256=' + createHmac('sha256', META_SECRET).update(raw).digest('hex');
   const metaBody = {
     object: 'whatsapp_business_account',
@@ -199,7 +201,7 @@ describe('Meta /webhooks/whatsapp regression (coexists with the Twilio endpoint)
     ],
   };
 
-  it('still validates the Meta HMAC and enqueues via the Meta route', async () => {
+  it('validates the Meta HMAC then quiet-acks (200) WITHOUT ingesting — no event, message, or job', async () => {
     const raw = JSON.stringify(metaBody);
     const r = await app.inject({
       method: 'POST',
@@ -208,13 +210,13 @@ describe('Meta /webhooks/whatsapp regression (coexists with the Twilio endpoint)
       payload: raw,
     });
     expect(r.statusCode).toBe(200);
-    const ev = await rows('inbound_events');
-    expect(ev).toHaveLength(1);
-    expect(ev[0]!.event_key).toBe('msg:wamid.META1');
-    expect(await rows('outbox')).toHaveLength(1);
+    // The non-selected provider must not duplicate the message: zero writes anywhere.
+    expect(await rows('inbound_events')).toHaveLength(0);
+    expect(await rows('messages')).toHaveLength(0);
+    expect(await rows('outbox')).toHaveLength(0);
   });
 
-  it('still rejects a bad Meta signature with 401', async () => {
+  it('still rejects a bad Meta signature with 401 (quiet-ack never bypasses signature validation)', async () => {
     const r = await app.inject({
       method: 'POST',
       url: '/webhooks/whatsapp',

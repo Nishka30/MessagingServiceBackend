@@ -21,6 +21,13 @@ export interface AppDeps {
   whatsappProvider?: WhatsAppCloudProvider;
   /** Twilio-hosted WhatsApp inbound transport (separate endpoint; requires publicBaseUrl). */
   twilioWhatsappProvider?: TwilioWhatsAppProvider;
+  /**
+   * Which provider PROCESSES inbound messages. Both inbound routes still register and validate
+   * signatures when their provider is configured; the non-selected one quiet-acks (200) without
+   * creating events/messages/outbox jobs. Independent of the Twilio outbound status-callback route.
+   * Defaults to 'meta' (unchanged behavior when unset).
+   */
+  inboundProvider?: 'meta' | 'twilio';
   /** External origin (scheme+host) used to validate Twilio signatures behind the Render proxy. */
   publicBaseUrl?: string;
   db?: Db;
@@ -43,6 +50,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     reply.header('x-correlation-id', req.id);
   });
   app.register(healthRoutes({ checkReady: deps.checkReady, readyTimeoutMs: deps.readyTimeoutMs }));
+  // Exactly one provider PROCESSES inbound messages (default 'meta'). Both routes still register and
+  // still validate signatures when their provider is configured; the non-selected route quiet-acks
+  // (HTTP 200) WITHOUT creating inbound events, messages, or outbox jobs. This prevents the same
+  // physical WhatsApp message being ingested by both Meta and Twilio (duplicate Telegram relays).
+  const inboundProvider = deps.inboundProvider ?? 'meta';
   if (deps.whatsappProvider && deps.db && deps.inboundEventsRepo && deps.outboxRepo) {
     app.register(
       whatsappWebhookRoutes({
@@ -50,6 +62,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         provider: deps.whatsappProvider,
         inboundEventsRepo: deps.inboundEventsRepo,
         outboxRepo: deps.outboxRepo,
+        active: inboundProvider === 'meta',
       }),
     );
   }
@@ -67,10 +80,20 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         inboundEventsRepo: deps.inboundEventsRepo,
         outboxRepo: deps.outboxRepo,
         publicBaseUrl: deps.publicBaseUrl,
+        active: inboundProvider === 'twilio',
       }),
     );
-    // Twilio outbound delivery status callbacks (separate endpoint; reuses the same signature auth
-    // and the existing status pipeline). Registered whenever Twilio signature validation is available.
+  }
+  // Twilio outbound delivery status callbacks: INDEPENDENT of inbound-provider selection — outbound
+  // receipts must work whenever Twilio is configured (e.g. Meta inbound + Twilio outbound). Separate
+  // endpoint; reuses the same signature auth and the existing status pipeline.
+  if (
+    deps.twilioWhatsappProvider &&
+    deps.publicBaseUrl &&
+    deps.db &&
+    deps.inboundEventsRepo &&
+    deps.outboxRepo
+  ) {
     app.register(
       twilioWhatsappStatusRoutes({
         db: deps.db,

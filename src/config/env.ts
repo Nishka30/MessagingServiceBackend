@@ -26,6 +26,14 @@ export const envSchema = z.object({
   // and to build the outbound status-callback URL.
   PUBLIC_BASE_URL: optionalStr,
 
+  // Selects which provider PROCESSES inbound WhatsApp messages. Default 'meta' preserves existing
+  // behavior. When 'twilio', only the Twilio inbound route processes messages and the Meta inbound
+  // route quiet-acks (validates its signature, returns 200, but creates no events/messages/outbox
+  // jobs); when 'meta', the Twilio inbound route quiet-acks the same way. This prevents the same
+  // physical message being ingested by both providers (duplicate Telegram relays). Does NOT affect the
+  // Twilio outbound status-callback route, which stays active whenever Twilio is configured.
+  WHATSAPP_INBOUND_PROVIDER: z.enum(['meta', 'twilio']).default('meta'),
+
   // Twilio WhatsApp OUTBOUND (optional). Selects which provider the outbound worker sends through.
   // Default 'meta' preserves existing behavior; set 'twilio' to send via the Twilio sender.
   WHATSAPP_OUTBOUND_PROVIDER: z.enum(['meta', 'twilio']).default('meta'),
