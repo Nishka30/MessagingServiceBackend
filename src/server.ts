@@ -15,6 +15,8 @@ import { TelegramAlerter } from './alerting/telegram-alerter.js';
 import { TelegramProvider } from './providers/telegram/provider.js';
 import { WhatsAppCloudProvider } from './providers/whatsapp/provider.js';
 import { TwilioWhatsAppProvider } from './providers/whatsapp-twilio/provider.js';
+import { TwilioWhatsAppSender } from './providers/whatsapp-twilio/sender.js';
+import type { WaSender } from './outbox/handlers/wa-send-outbound.js';
 import { AgentIdentityResolver, resolveEffectiveChatId } from './guidedboost/agent-identity.js';
 import { createGuidedBoostClient } from './guidedboost/index.js';
 import { registerInboundPipeline, registerOutboundPipeline } from './outbox/handlers/index.js';
@@ -132,18 +134,40 @@ async function main(): Promise<void> {
     agentChatId: agentChatId ?? '',
     relayChatIds,
   };
-  registerInboundPipeline(registry, pipelineDeps);
-  registerOutboundPipeline(registry, {
-    ...pipelineDeps,
-    agentEmail: config.GUIDED_BOOST_AGENT_EMAIL,
-    resolveAgentEmail: () => identity.getAgentEmail(),
-    whatsapp: new WhatsAppCloudProvider({
+  // Outbound provider selection. Default 'meta' preserves existing behavior; 'twilio' routes sends
+  // through the Twilio REST sender with an explicit From address (no Messaging Service SID). The
+  // outbox, idempotency, retry/dead-letter, and GB recording are unchanged either way.
+  let outboundWhatsapp: WaSender;
+  if (config.WHATSAPP_OUTBOUND_PROVIDER === 'twilio') {
+    if (!config.TWILIO_ACCOUNT_SID || !config.TWILIO_AUTH_TOKEN || !config.TWILIO_WHATSAPP_FROM) {
+      throw new Error(
+        'WHATSAPP_OUTBOUND_PROVIDER=twilio requires TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_WHATSAPP_FROM',
+      );
+    }
+    outboundWhatsapp = new TwilioWhatsAppSender({
+      accountSid: config.TWILIO_ACCOUNT_SID,
+      authToken: config.TWILIO_AUTH_TOKEN,
+      from: config.TWILIO_WHATSAPP_FROM,
+      ...(config.PUBLIC_BASE_URL
+        ? { statusCallback: `${config.PUBLIC_BASE_URL.replace(/\/+$/, '')}/webhooks/twilio/whatsapp/status` }
+        : {}),
+    });
+  } else {
+    outboundWhatsapp = new WhatsAppCloudProvider({
       phoneNumberId: config.META_WHATSAPP_PHONE_NUMBER_ID ?? '',
       accessToken: config.META_WHATSAPP_ACCESS_TOKEN ?? '',
       appSecret: config.META_APP_SECRET ?? '',
       verifyToken: config.META_WEBHOOK_VERIFY_TOKEN ?? '',
       defaultBrand: config.DEFAULT_BRAND,
-    }),
+    });
+  }
+  logger.info({ outboundProvider: config.WHATSAPP_OUTBOUND_PROVIDER }, 'whatsapp outbound provider selected');
+  registerInboundPipeline(registry, pipelineDeps);
+  registerOutboundPipeline(registry, {
+    ...pipelineDeps,
+    agentEmail: config.GUIDED_BOOST_AGENT_EMAIL,
+    resolveAgentEmail: () => identity.getAgentEmail(),
+    whatsapp: outboundWhatsapp,
   });
   const worker = new OutboxWorker({
     repo: outboxRepo,

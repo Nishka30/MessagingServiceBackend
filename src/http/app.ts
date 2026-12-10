@@ -3,6 +3,7 @@ import { newCorrelationId } from '../logging/request-context.js';
 import { healthRoutes } from './health.js';
 import { whatsappWebhookRoutes } from './webhooks/whatsapp.js';
 import { twilioWhatsappWebhookRoutes } from './webhooks/twilio-whatsapp.js';
+import { twilioWhatsappStatusRoutes } from './webhooks/twilio-whatsapp-status.js';
 import { telegramWebhookRoutes } from './webhooks/telegram.js';
 import type { ConversationsRepo } from '../db/conversations.repo.js';
 import type { TelegramRelaysRepo } from '../db/telegram-relays.repo.js';
@@ -61,6 +62,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   ) {
     app.register(
       twilioWhatsappWebhookRoutes({
+        db: deps.db,
+        provider: deps.twilioWhatsappProvider,
+        inboundEventsRepo: deps.inboundEventsRepo,
+        outboxRepo: deps.outboxRepo,
+        publicBaseUrl: deps.publicBaseUrl,
+      }),
+    );
+    // Twilio outbound delivery status callbacks (separate endpoint; reuses the same signature auth
+    // and the existing status pipeline). Registered whenever Twilio signature validation is available.
+    app.register(
+      twilioWhatsappStatusRoutes({
         db: deps.db,
         provider: deps.twilioWhatsappProvider,
         inboundEventsRepo: deps.inboundEventsRepo,

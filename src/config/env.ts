@@ -22,8 +22,18 @@ export const envSchema = z.object({
   // TWILIO_AUTH_TOKEN validates X-Twilio-Signature (fail-closed when missing).
   TWILIO_AUTH_TOKEN: optionalStr,
   // External origin Twilio signs against, e.g. https://messagingservice.onrender.com (no trailing
-  // slash, no path). Used instead of untrusted forwarded headers to reconstruct the exact signed URL.
+  // slash, no path). Used instead of untrusted forwarded headers to reconstruct the exact signed URL,
+  // and to build the outbound status-callback URL.
   PUBLIC_BASE_URL: optionalStr,
+
+  // Twilio WhatsApp OUTBOUND (optional). Selects which provider the outbound worker sends through.
+  // Default 'meta' preserves existing behavior; set 'twilio' to send via the Twilio sender.
+  WHATSAPP_OUTBOUND_PROVIDER: z.enum(['meta', 'twilio']).default('meta'),
+  // Twilio Account SID (public identifier); required for the REST client when provider=twilio.
+  TWILIO_ACCOUNT_SID: optionalStr,
+  // Explicit Twilio WhatsApp sender address, e.g. whatsapp:+17853775983 (no Messaging Service SID).
+  // Required when provider=twilio. Reuses TWILIO_AUTH_TOKEN as the REST credential.
+  TWILIO_WHATSAPP_FROM: optionalStr,
 
   TELEGRAM_BOT_TOKEN: optionalStr,
   TELEGRAM_AGENT_CHAT_ID: optionalStr,

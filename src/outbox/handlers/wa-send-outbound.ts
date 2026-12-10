@@ -72,7 +72,16 @@ export function makeWaSendOutbound(deps: WaSendOutboundDeps): OutboxHandler {
         ({ providerMessageId } = await deps.whatsapp.send({ to: convo.waPhone, text: p.text }));
       } catch (err) {
         const status = (err as { status?: unknown } | null)?.status;
-        const waError = (err as { waError?: Partial<MetaGraphError> } | null)?.waError;
+        // Provider-neutral: Meta attaches `waError` (MetaGraphError), Twilio attaches `sendError`
+        // (ProviderSendError). Read whichever is present — Meta's path is byte-for-byte unchanged.
+        type StructuredSendError = Partial<MetaGraphError> & {
+          code?: number | string;
+          provider?: string;
+          moreInfo?: string;
+        };
+        const waError =
+          (err as { waError?: StructuredSendError; sendError?: StructuredSendError } | null)?.waError ??
+          (err as { sendError?: StructuredSendError } | null)?.sendError;
         // Retryable (rethrow → outbox backoff): transport/non-HTTP errors, 5xx, and the transient
         // 4xx codes 408 (Request Timeout) and 429 (Too Many Requests / rate limit). The existing
         // idempotency protection (outbound_key) makes a retried send safe. Computed before logging
