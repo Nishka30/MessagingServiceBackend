@@ -48,6 +48,22 @@ export interface SendResult {
   providerMessageId: string;
 }
 
+/**
+ * Provider-neutral structured send error. An outbound provider attaches this (as `sendError`) to the
+ * thrown Error so the outbox handler can log the real cause and build a durable failure reason without
+ * knowing which provider failed. The HTTP-ish `status` drives the existing retry classification; no
+ * access token, secret, or message body is ever placed here. (Meta attaches its own `waError` shape;
+ * the handler reads whichever is present.)
+ */
+export interface ProviderSendError {
+  provider: 'meta' | 'twilio';
+  status?: number;
+  code?: number | string;
+  message?: string;
+  details?: string;
+  moreInfo?: string;
+}
+
 // Provider-specific webhook verification lives on the concrete providers, not here.
 export interface MessagingProvider {
   readonly name: ProviderName;
